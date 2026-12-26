@@ -106,9 +106,15 @@ Packages and shell</a>
 <li><a href="#git-defaults" id="toc-git-defaults">Git defaults</a></li>
 </ul></li>
 <li><a href="#start-a-project" id="toc-start-a-project">5. Start a
-project</a></li>
+project</a>
+<ul>
+<li><a href="#one-rules-file-for-every-ai-tool" id="toc-one-rules-file-for-every-ai-tool">One rules file for every AI
+tool</a></li>
+<li><a href="#rust" id="toc-rust">Rust</a></li>
+</ul></li>
 <li><a href="#what-the-guards-do-for-you" id="toc-what-the-guards-do-for-you">6. What the guards do for you</a>
 <ul>
+<li><a href="#the-deny-log" id="toc-the-deny-log">The deny log</a></li>
 <li><a href="#permission-modes" id="toc-permission-modes">Permission
 modes</a></li>
 </ul></li>
@@ -119,28 +125,26 @@ and plugins</a>
 <ul>
 <li><a href="#skills-in-safe-lean" id="toc-skills-in-safe-lean">Skills
 in <code>safe-lean</code></a></li>
+<li><a href="#a-second-opinion" id="toc-a-second-opinion">A second
+opinion</a></li>
 <li><a href="#optional-plugins" id="toc-optional-plugins">Optional
 plugins</a></li>
 </ul></li>
 <li><a href="#set-up-one-repo-or-many" id="toc-set-up-one-repo-or-many">9. Set up one repo or many</a></li>
-<li><a href="#stop-band-aid-code" id="toc-stop-band-aid-code">10. Stop
-band-aid code</a></li>
-<li><a href="#verified-improvement-loops" id="toc-verified-improvement-loops">11. Verified improvement
-loops</a></li>
-<li><a href="#the-status-line" id="toc-the-status-line">12. The status
+<li><a href="#the-status-line" id="toc-the-status-line">10. The status
 line</a></li>
-<li><a href="#save-tokens" id="toc-save-tokens">13. Save tokens</a></li>
-<li><a href="#secrets-and-evals" id="toc-secrets-and-evals">14. Secrets
+<li><a href="#save-tokens" id="toc-save-tokens">11. Save tokens</a></li>
+<li><a href="#secrets-and-evals" id="toc-secrets-and-evals">12. Secrets
 and evals</a>
 <ul>
 <li><a href="#secrets" id="toc-secrets">Secrets</a></li>
 <li><a href="#evals-advice-enforce-measure" id="toc-evals-advice-enforce-measure">Evals: advice, enforce,
 measure</a></li>
 </ul></li>
-<li><a href="#scripts" id="toc-scripts">15. Scripts</a></li>
-<li><a href="#run-the-tests-of-this-repo" id="toc-run-the-tests-of-this-repo">16. Run the tests of this
+<li><a href="#scripts" id="toc-scripts">13. Scripts</a></li>
+<li><a href="#run-the-tests-of-this-repo" id="toc-run-the-tests-of-this-repo">14. Run the tests of this
 repo</a></li>
-<li><a href="#more" id="toc-more">17. More</a></li>
+<li><a href="#more" id="toc-more">15. More</a></li>
 </ul>
 </nav>
 <p>How to work with this setup after the install: where files go, how
@@ -148,15 +152,15 @@ Claude Code finds its rules, what the guards block, which skills you
 have, and which habits save tokens. For the install steps and the
 failure table, read the <a href="README.md">README</a>. For the design
 reasons, read <a href="docs/decisions.md">docs/decisions.md</a>. For
-setup notes and sandbox gotchas, read <a href="docs/SETUP.md">docs/SETUP.md</a>. For the loop engine, read <a href="docs/loop-engineering.md">docs/loop-engineering.md</a>.</p>
+setup notes and sandbox gotchas, read <a href="docs/SETUP.md">docs/SETUP.md</a>.</p>
 <p>This guide has a web version, <code>docs/guide.html</code>. Rebuild
 it with <code>docs/build.sh</code> (needs <code>pandoc</code>; on
 Windows, run it in Git Bash).</p>
 <p>Which OS: every command below works on macOS, Linux and Windows,
-unless a line says otherwise. Three things are not for native Windows:
-zsh (use the PowerShell profile there), the sandbox, and the loop
-engine. WSL2 has all three: install Claude Code inside WSL2 to use them.
-On Windows, use PowerShell or Git Bash for the terminal commands.</p>
+unless a line says otherwise. Two things are not for native Windows: zsh
+(use the PowerShell profile there) and the sandbox. WSL2 has both:
+install Claude Code inside WSL2 to use them. On Windows, use PowerShell
+or Git Bash for the terminal commands.</p>
 <h1 id="your-folders">1. Your folders</h1>
 <pre><code>~ (home)             Windows: %USERPROFILE%
 ├── git/                       all your code (a suggestion, not a rule)
@@ -167,7 +171,7 @@ On Windows, use PowerShell or Git Bash for the terminal commands.</p>
 │   ├── CLAUDE.md              your rules, plus the import lines from this repo
 │   ├── settings.json          your settings, plus the safe values from this repo
 │   └── plugins/               the safe-lean plugin and any optional plugin
-└── .config/claude/            small switch files for opt-in hooks, your private-terms list, loop profiles</code></pre>
+└── .config/claude/            small switch files for opt-in hooks, your private-terms list</code></pre>
 <table>
 <colgroup>
 <col style="width: 50%" />
@@ -317,7 +321,10 @@ sandbox tools; offers to install one</td>
 </tr>
 <tr>
 <td><code>rules</code></td>
-<td>Adds the import lines to <code>~/.claude/CLAUDE.md</code></td>
+<td>Adds the import lines to <code>~/.claude/CLAUDE.md</code>; links the
+rules in <code>claude/rules/</code> to <code>~/.claude/rules/</code>
+(copies on Windows). It adds a missing file with no question, and asks
+before it replaces yours.</td>
 <td>all</td>
 </tr>
 <tr>
@@ -334,7 +341,8 @@ sandbox tools; offers to install one</td>
 </tr>
 <tr>
 <td><code>plugin</code></td>
-<td>Installs or updates the <code>safe-lean</code> plugin</td>
+<td>Installs or updates the <code>safe-lean</code> plugin; asks to
+uninstall the retired <code>addy-picks</code> plugin</td>
 <td>all</td>
 </tr>
 <tr>
@@ -498,10 +506,10 @@ package has a <code>brew</code>, an <code>apt</code> and a
 </tr>
 <tr>
 <td><code>full</code></td>
-<td>+ utilities, apps</td>
-<td>44</td>
+<td>+ utilities, rust, apps</td>
+<td>46</td>
 <td>25</td>
-<td>34</td>
+<td>35</td>
 </tr>
 <tr>
 <td><code>work</code></td>
@@ -613,7 +621,9 @@ is optional: a missing tool skips its lines. Put your own extra lines in
 </tr>
 <tr>
 <td><code>newproj &lt;dir&gt;</code></td>
-<td>A new uv project with a Jupyter kernel</td>
+<td>A new uv project with a Jupyter kernel and the project files of
+<code>claude/scaffold.py</code>. For private data:
+<code>newproj &lt;dir&gt; --private</code></td>
 </tr>
 <tr>
 <td><code>cw &lt;task&gt;</code></td>
@@ -659,9 +669,11 @@ sets no name, email or signing key. The <code>delta</code> step adds
 <h1 id="start-a-project">5. Start a project</h1>
 <p>Ask Claude: “start a new project called churn-model” (the
 <code>new-project</code> skill). It makes the folder, the uv project and
-<code>.venv</code>, a Jupyter kernel, the project template, the tests
-and the first commit. It asks before it creates a private repo on GitHub
-or GitLab.</p>
+<code>.venv</code>, a Jupyter kernel, the project files, the tests and
+the first commit. It asks if the project handles private data, and if it
+is local or remote. It asks before it creates a private repo on GitHub
+or GitLab. Python is the default. For Rust or another language, say so
+(see “Rust” below).</p>
 <p>By hand, the same on all three OS:</p>
 <ol type="1">
 <li><code>mkdir ~/git/churn-model</code>, then
@@ -669,8 +681,8 @@ or GitLab.</p>
 works in bash, zsh and PowerShell.)</li>
 <li><code>uv init</code>, then <code>uv add pandas</code>.
 <code>uv</code> makes the <code>.venv</code>. In zsh,
-<code>newproj ~/git/churn-model</code> does steps 1 and 2 and adds a
-Jupyter kernel.</li>
+<code>newproj ~/git/churn-model</code> does steps 1 and 2, adds a
+Jupyter kernel and writes the project files.</li>
 <li><code>claude</code>, then type <code>/setup-repo</code>.</li>
 </ol>
 <p>Install <code>uv</code> if you have none: it is in the
@@ -679,20 +691,96 @@ Jupyter kernel.</li>
 <code>winget install --id astral-sh.uv -e</code>). On Linux, use
 <code>brew</code> or the installer on the uv documentation page:
 <code>apt</code> has no <code>uv</code>.</p>
-<p>The project template (<code>claude/templates/project/</code>)
-gives:</p>
+<p>A new Python project gets these files
+(<code>claude/templates/common/</code> and
+<code>claude/templates/project/</code>):</p>
 <pre><code>&lt;project&gt;/
-├── CLAUDE.md                 project rules for Claude
-├── .claude/settings.json     project permissions
+├── AGENTS.md                 project rules for every AI coding tool
+├── CLAUDE.md                 imports AGENTS.md; Claude-only lines go here
+├── ARCHITECTURE.md           what the parts are and how they connect
+├── .gemini/settings.json     tells Gemini CLI to read AGENTS.md
+├── .claude/settings.json     project permissions (not on native Windows)
+├── README.md
 ├── .github/                  pull request template
-├── .pre-commit-config.yaml   ruff runs before each commit
+├── .pre-commit-config.yaml   ruff, key checks, gitleaks and pytest before each commit
 ├── pyproject.toml, uv.lock   packages (uv add ...)
 ├── src/                      code that is kept
-├── tests/                    pytest, with a smoke test
-├── evals/                    golden examples (section 14)
+├── tests/                    pytest: a smoke test and a doc test
+├── evals/                    golden examples (section 12)
 ├── notebooks/                Jupyter
 ├── data/raw/                 input data (never committed)
-└── docs/                     doc rules, decisions.md, tests/test_docs.py</code></pre>
+└── docs/                     doc rules, design.md, decisions.md</code></pre>
+<h2 id="one-rules-file-for-every-ai-tool">One rules file for every AI
+tool</h2>
+<p><code>AGENTS.md</code> holds the rules of a project. It is an <a href="https://agents.md">open standard</a> that many AI coding tools
+read. <code>CLAUDE.md</code> imports it with <code>@AGENTS.md</code>.
+For a tool that does not read it, say “read <code>AGENTS.md</code>
+first”.</p>
+<blockquote>
+<p>Warning: the Claude guards do not run in other tools. There, nothing
+blocks a read of a secret file. The tests and the commit checks still
+run.</p>
+</blockquote>
+<p>To add the project files without Claude, run this from the root of
+your clone:</p>
+<pre><code>bash claude/hooks/py.sh ../scaffold.py &lt;python|rust|other&gt; &lt;dir&gt;</code></pre>
+<p>It never overwrites a file that has content. It marks a new file with
+<code>+</code> and a kept file with <code>=</code>. The options:</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>Option</th>
+<th>Does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--private</code></td>
+<td>For private data: adds a threat model, a folder for synthetic
+fixtures and a commit check that rejects data files</td>
+</tr>
+<tr>
+<td><code>--existing</code></td>
+<td>For a repo that has code: adds only the docs, the commit checks and
+the doc test</td>
+</tr>
+<tr>
+<td><code>--check</code></td>
+<td>Prints the report and writes nothing</td>
+</tr>
+</tbody>
+</table>
+<p>On native Windows it writes no <code>.claude/settings.json</code>:
+there is no sandbox, so its allow rules would run commands with no
+question.</p>
+<p>The commit checks start after <code>uvx pre-commit install</code>.
+They need <code>gitleaks</code> on PATH: it is in the
+<code>dev-checks</code> package group (section 4).</p>
+<h2 id="rust">Rust</h2>
+<p>Rust is an option for a new project. Python stays the default. Ask
+for it, for example “start a new Rust project called log-filter”. You
+need <code>cargo</code> (install it with <code>rustup</code>).</p>
+<p>The sandbox does not open crates.io or the cargo caches. A command
+that downloads crates runs outside the sandbox, so Claude asks you
+first. <code>cargo install</code>, <code>cargo publish</code> and
+<code>cargo login</code> also ask.</p>
+<p>The Rust rules are in <code>claude/rules/rust.md</code>. The
+<code>rules</code> step links them to <code>~/.claude/rules/</code> (a
+copy on Windows). Claude loads them only when it reads or edits a
+<code>.rs</code> or <code>Cargo.toml</code> file. The <code>rust</code>
+package group (<code>rustup</code>, <code>cargo-audit</code>) is in the
+<code>full</code> profile (section 4). After <code>rustup</code> is
+installed, run <code>rustup default stable</code>.</p>
+<p>The Rust files come from <code>claude/templates/rust-project/</code>
+(<code>AGENTS.md</code>, <code>.pre-commit-config.yaml</code>,
+<code>src/main.rs</code>) and <code>claude/templates/common/</code>.
+Then <code>cargo init --bin</code> makes the crate around them.
+<code>/setup-repo</code> offers a Python repo an opt-in Rust section for
+its <code>AGENTS.md</code>, and writes it only on your yes.</p>
 <p>The daily loop:</p>
 <pre><code>git switch -c feature/clean-data     1. branch (never work on main)
 uv add pandas                        2. packages: uv add, never pip install
@@ -749,8 +837,11 @@ open.</p>
 <td>chains commands (<code>a &amp;&amp; b</code>, <code>$(...)</code>,
 <code>bash -c</code>)</td>
 <td><code>guard_compound</code></td>
-<td>Checks each part against the ask and deny rules. Outside the
-sandbox, denies a chain of steps that are not all allowed.</td>
+<td>Checks each part against the ask and deny rules. Denies a command
+from the Bash tool that it cannot parse (asks for PowerShell). Asks for
+a forced branch delete and for a git command that skips the Git hooks.
+Outside the sandbox, denies a chain of steps that are not all
+allowed.</td>
 </tr>
 <tr>
 <td>writes a term from your own list into lessons, Claude memory or a
@@ -759,12 +850,6 @@ sandbox, denies a chain of steps that are not all allowed.</td>
 <td>Blocked. The list is
 <code>~/.config/claude/private-terms.txt</code>, one term per line. No
 file: no effect.</td>
-</tr>
-<tr>
-<td>runs a loop (section 11)</td>
-<td><code>guard_loop</code></td>
-<td>Denies writes outside the loop worktree, edits of tests and checks,
-agent git writes and PR creation. Acts only while a loop runs.</td>
 </tr>
 </tbody>
 </table>
@@ -778,6 +863,40 @@ on each commit, so this keeps Claude from planting one.
 folder (section 9).</p>
 <p>What each guard matches in detail: <a href="README.md">README</a>,
 section “What each guard blocks”.</p>
+<h2 id="the-deny-log">The deny log</h2>
+<p>Each block, deny or ask of a guard adds one line to a local log: the
+date, the hook, the guard, the kind, the session id and a short check
+name. The log never holds a path, a command or the reason text.</p>
+<p>At the start of a session, at most once in 7 days, you see a report
+of the last 7 days: denies, repeat tries, and which check asked how
+often. Claude does not get this text.</p>
+<p>The log is <code>deny-log.tsv</code> in
+<code>~/.claude/plugins/data/safe-lean-dotfiles-public/</code> (Windows:
+<code>%USERPROFILE%\.claude\plugins\data\safe-lean-dotfiles-public\</code>).
+The file <code>deny-report-last</code> next to it holds the time of the
+last weekly report: delete it to see the report at the next start. An
+eval run writes nothing.</p>
+<p>To print the report yourself:</p>
+<table>
+<thead>
+<tr>
+<th>OS</th>
+<th>Command, from the root of your clone</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>macOS, Linux</td>
+<td><code>python3 claude/hooks/_deny_log.py report</code></td>
+</tr>
+<tr>
+<td>Windows</td>
+<td><code>py -3 claude\hooks\_deny_log.py report</code></td>
+</tr>
+</tbody>
+</table>
+<p>The report covers the last 30 days. <code>--days N</code> changes
+that, and <code>--log FILE</code> reads another log file.</p>
 <h2 id="permission-modes">Permission modes</h2>
 <table>
 <colgroup>
@@ -840,27 +959,9 @@ Python they do nothing, so they never block your prompts.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>coach_prompt</code></td>
-<td>A one-line tip when a prompt says “just quickly” or is very long, or
-when a disabled plugin of this repo fits your prompt</td>
-<td>yes</td>
-</tr>
-<tr>
-<td><code>churn_watch</code></td>
-<td>Says when one file was edited many times in a session (a sign of
-patch-on-patch code); points to <code>/step-back</code></td>
-<td>yes</td>
-</tr>
-<tr>
 <td><code>after_python_edit</code></td>
 <td>Runs <code>ruff format</code> and <code>ruff check</code> on an
 edited <code>.py</code> file, when <code>ruff</code> is installed</td>
-<td>yes</td>
-</tr>
-<tr>
-<td><code>graphify_hint</code></td>
-<td>Points Claude to <code>graphify-out/</code> when a repo has a code
-graph</td>
 <td>yes</td>
 </tr>
 <tr>
@@ -870,9 +971,17 @@ graph</td>
 <td>yes</td>
 </tr>
 <tr>
+<td><code>_deny_log</code></td>
+<td>At session start, shows you the guard report (section 6), at most
+once in 7 days</td>
+<td>yes</td>
+</tr>
+<tr>
 <td><code>test_gate</code></td>
 <td>Runs the repo’s tests when Claude says it is done and
-<code>.py</code> files changed. It runs outside the sandbox.</td>
+<code>.py</code> files changed. It uses the repo’s <code>.venv</code>
+when that has pytest, else <code>uv</code>. It runs outside the
+sandbox.</td>
 <td>no: create <code>~/.config/claude/test-gate</code></td>
 </tr>
 <tr>
@@ -888,14 +997,10 @@ real work</td>
 <td>no: list the folder in
 <code>~/.config/claude/live-checkout.txt</code></td>
 </tr>
-<tr>
-<td><code>guard_egm</code></td>
-<td>Asks before an EGM reviewer agent starts outside a run that you
-began. Acts only when an EGM plugin is installed.</td>
-<td>yes</td>
-</tr>
 </tbody>
 </table>
+<p>A change inside a submodule does not start <code>test_gate</code> or
+<code>lesson_gate</code>.</p>
 <p>An empty file is enough for <code>test-gate</code> and
 <code>lesson-gate</code>. To turn one off, delete the file. Windows: the
 folder is <code>%USERPROFILE%\.config\claude</code>.</p>
@@ -918,13 +1023,14 @@ live copy of your config. Claude then works in a worktree of that clone
 <tbody>
 <tr>
 <td><code>/setup-repo</code></td>
-<td>Makes the current repo Claude-forward on branch
+<td>Makes the current repo ready for Claude and other AI tools
+(<code>AGENTS.md</code>, <code>CLAUDE.md</code>) on branch
 <code>chore/claude-forward</code>. Asks before push and PR. A team repo
 gets only local, ignored files.</td>
 </tr>
 <tr>
 <td><code>/new-project</code></td>
-<td>A new Python project (section 5)</td>
+<td>A new Python or Rust project (section 5)</td>
 </tr>
 <tr>
 <td><code>/token-report</code></td>
@@ -937,34 +1043,32 @@ each session</td>
 tests, the failure modes, then code</td>
 </tr>
 <tr>
-<td><code>/step-back</code></td>
-<td>Stops patch-on-patch code: writes one general rule, rewrites to it,
-deletes the patches, folds the tests into one table</td>
-</tr>
-<tr>
-<td><code>/slop-audit</code></td>
-<td>Audits an existing repo for patch-on-patch code and slop; ranks the
-hot spots; fixes only the findings you pick</td>
-</tr>
-<tr>
 <td><code>/rdf-check</code></td>
 <td>Validates RDF files and runs SPARQL with Apache Jena. Install Jena:
 <code>scripts/install-jena.sh</code> (Windows:
 <code>scripts/install-jena.ps1</code>).</td>
 </tr>
-<tr>
-<td><code>/loop-engineer</code>, <code>/loop-audit</code>,
-<code>/loop-approve</code></td>
-<td>The loop engine (section 11). You type these; Claude does not start
-them.</td>
-</tr>
 </tbody>
 </table>
 <p>The full names have the plugin first:
-<code>/safe-lean:setup-repo</code>,
-<code>/safe-lean:loop-engineer</code> and so on. Type <code>/</code> to
-see all skills. Say the task in your own words, and Claude loads the
-matching skill.</p>
+<code>/safe-lean:setup-repo</code>, <code>/safe-lean:new-project</code>
+and so on. Type <code>/</code> to see all skills. Say the task in your
+own words, and Claude loads the matching skill.</p>
+<h2 id="a-second-opinion">A second opinion</h2>
+<p>The agent <code>safe-lean:second-opinion</code> gives a read-only
+review of one plan, decision, claim, risky change or repeated failure.
+It runs on Opus at high effort, so it uses more of your plan than a
+small agent.</p>
+<p>The shared rules tell Claude to start it:</p>
+<ul>
+<li>before you approve a plan,</li>
+<li>when the same failure returns after 2 fixes,</li>
+<li>before a decision that is hard to undo.</li>
+</ul>
+<p>The agent’s description also names a claim that no test can check,
+and a risky change in unfamiliar code. Claude checks each finding
+against the text before it acts. To start it yourself, type “get a
+second opinion on this plan”.</p>
 <h2 id="optional-plugins">Optional plugins</h2>
 <p>Each plugin adds its skill descriptions to every session, so install
 only what you use. Install one with
@@ -996,12 +1100,6 @@ only what you use. Install one with
 <code>xlsx</code>, <code>skill-creator</code></td>
 <td>By Anthropic, unmodified, Apache 2.0. For Claude Code users who do
 not get these skills from claude.ai.</td>
-</tr>
-<tr>
-<td><code>addy-picks</code></td>
-<td><code>doubt-driven-development</code></td>
-<td>A fresh-context adversarial review of code and decisions during
-work. MIT.</td>
 </tr>
 <tr>
 <td><code>ecc-picks</code></td>
@@ -1078,6 +1176,11 @@ switched.</li>
 stale. Do not merge a stale branch as setup. The tool never deletes or
 rewrites it.</li>
 <li>It never pushes.</li>
+<li>It notes a repo that has no <code>CLAUDE.md</code> or no
+<code>AGENTS.md</code>. Run <code>/setup-repo</code> there: it writes
+both, and it offers the project files of <code>scaffold.py</code>.</li>
+<li>When a commit check fails, it shows the last 30 lines of the
+output.</li>
 </ul>
 <p><code>forge.sh</code> is one helper for GitHub and GitLab:
 <code>bash claude/forge.sh kind</code>, <code>auth-check</code>,
@@ -1085,106 +1188,7 @@ rewrites it.</li>
 the <code>origin</code> URL, never targets <code>upstream</code>, and
 needs no Python. Add <code>--dry-run</code> as the first argument to
 print the command instead of running it.</p>
-<h1 id="stop-band-aid-code">10. Stop band-aid code</h1>
-<p>A band-aid is a special case that makes one reported input work: a
-third <code>if</code>, a third test, all green. It passes its own test,
-so a failing test never stops it. These layers watch for signals that a
-band-aid cannot hide:</p>
-<pre><code> write time   CLAUDE.md rule: before a 2nd special case on one idea ─┐
- edit time    churn_watch hook: many edits of one file              ─┼─► /step-back
- you          &quot;band-aid&quot;, &quot;hack&quot;, &quot;step back&quot;                       ─┘     1. write the one rule for all cases
-                                                                           2. two designs, pick one
- after        /slop-audit ──► report ──► fix one finding per branch        3. rewrite, delete the patches
-                                                                           4. fold tests into one table, keep every row</code></pre>
-<p>Clean an existing repo:</p>
-<ol type="1">
-<li>Open Claude in the repo and type <code>/slop-audit</code>. It runs
-only read commands and writes a report in <code>.claude/audits/</code>
-(never committed).</li>
-<li>Pick 1 to 3 findings from the report. Start with a file that is
-changed often and is complex.</li>
-<li>Claude fixes each finding on its own branch. Tests that pin today’s
-behavior come first, then the <code>/step-back</code> steps.</li>
-</ol>
-<p><code>churn_watch</code> sees only Edit, Write and MultiEdit calls. A
-file changed through Bash does not count.</p>
-<h1 id="verified-improvement-loops">11. Verified improvement loops</h1>
-<p>A loop improves one target (a script, a skill or a repo task) in its
-own git worktree. Claude does the work. Hooks run the checks after each
-try, keep a gain, revert a loss, and stop at success, at the cap, when
-nothing improves, or at 90 percent of your usage limit. You approve the
-result.</p>
-<pre><code> you: /safe-lean:loop-audit                          ──► ranked list of what has no verifier
- you: /safe-lean:loop-engineer script scripts/bench-shell.sh   ──► worktree, checks, .loop/LOOP.md
- you: /safe-lean:loop-engineer confirm               ──► branch loop/&lt;slug&gt;, setup commit
-      each turn: cause ──► edit ──► verify ──► Stop hook: keep (commit) or revert
-      ends: checks pass, the cap, 2 turns with no gain, or the usage limit ──► bundle
- you: read .loop/bundle.md and decide (the loop never pushes)
- you: /safe-lean:loop-approve &lt;slug&gt;                 ──► branch feature/loop-&lt;slug&gt;, bundle and lesson copied</code></pre>
-<table>
-<colgroup>
-<col style="width: 50%" />
-<col style="width: 50%" />
-</colgroup>
-<thead>
-<tr>
-<th>Fact</th>
-<th>Detail</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Platforms</td>
-<td>macOS, Linux and WSL2. On native Windows the loop hooks do nothing
-and normal work is never blocked.</td>
-</tr>
-<tr>
-<td>Targets</td>
-<td><code>script &lt;path&gt;</code>, <code>task &quot;&lt;goal&gt;&quot;</code>
-or <code>skill &lt;name&gt;</code></td>
-</tr>
-<tr>
-<td>Stop</td>
-<td><code>/safe-lean:loop-engineer stop</code></td>
-</tr>
-<tr>
-<td>Allow one more file</td>
-<td><code>/safe-lean:loop-engineer allow &lt;path&gt;</code></td>
-</tr>
-<tr>
-<td>Locked during a loop</td>
-<td>Tests, checks, lint config and the loop spec
-(<code>guard_loop</code>)</td>
-</tr>
-<tr>
-<td>Output</td>
-<td><code>.loop/bundle.md</code> in the loop worktree. Never create
-<code>.loop/</code> by hand.</td>
-</tr>
-<tr>
-<td>Profiles</td>
-<td>A repo gets the work profile unless a rule maps it to personal. Put
-your rules in
-<code>~/.config/claude/loop-profiles.local.json</code>.</td>
-</tr>
-<tr>
-<td>Agents</td>
-<td><code>loop-diagnoser</code> (finds causes),
-<code>loop-log-reader</code> (returns only the failures of a long
-command), <code>loop-reviewer</code> (answers three review questions
-once for each bundle)</td>
-</tr>
-<tr>
-<td>Usage stop</td>
-<td>Needs a status line script that writes <code>rate_limits.json</code>
-to the loop state folder. This repo’s <code>claude/statusline.sh</code>
-does not write it, so the usage stop is off and the bundle says so.</td>
-</tr>
-</tbody>
-</table>
-<p>Run a loop in the work profile in manual or accept-edits mode, not
-auto mode. Design, rules and file formats: <a href="docs/loop-engineering.md">docs/loop-engineering.md</a>.</p>
-<h1 id="the-status-line">12. The status line</h1>
+<h1 id="the-status-line">10. The status line</h1>
 <p>The <code>statusline</code> step offers
 <code>claude/statusline.sh</code> as your status line. It shows
 <code>model · ctx 34% · branch ✘2 · $0.42 · cache 91%</code>: the model,
@@ -1192,7 +1196,7 @@ the context used, the branch and the count of uncommitted files, the
 session cost and the prompt-cache hits. It needs <code>jq</code>;
 without it, it prints only <code>Claude</code>. It works in Git Bash on
 Windows.</p>
-<h1 id="save-tokens">13. Save tokens</h1>
+<h1 id="save-tokens">11. Save tokens</h1>
 <p>Quality first: pick a strong model for hard work. Cut only waste.</p>
 <table>
 <colgroup>
@@ -1249,7 +1253,7 @@ not install it. The setup sets the subagent model to <code>sonnet</code>
 (<code>CLAUDE_CODE_SUBAGENT_MODEL</code> in
 <code>claude/settings.base.json</code>); your own
 <code>~/.claude/settings.json</code> wins if you set another.</p>
-<h1 id="secrets-and-evals">14. Secrets and evals</h1>
+<h1 id="secrets-and-evals">12. Secrets and evals</h1>
 <h2 id="secrets">Secrets</h2>
 <p>Keep keys out of <code>.env</code> files in git and out of chat. The
 guards block Claude from the places where an OS keeps secrets:</p>
@@ -1297,8 +1301,9 @@ names.</li>
 </ol>
 <p>In the sandbox (macOS, Linux), the variables <code>GH_TOKEN</code>,
 <code>GITHUB_TOKEN</code>, <code>GITLAB_TOKEN</code>,
-<code>ANTHROPIC_API_KEY</code>, the AWS keys and <code>HF_TOKEN</code>
-are hidden from every command.</p>
+<code>ANTHROPIC_API_KEY</code>, the AWS keys,
+<code>CARGO_REGISTRY_TOKEN</code> and <code>HF_TOKEN</code> are hidden
+from every command.</p>
 <h2 id="evals-advice-enforce-measure">Evals: advice, enforce,
 measure</h2>
 <pre><code> CLAUDE.md and skills  = advice    (Claude should ...)
@@ -1339,7 +1344,7 @@ tokens by accident. Each line of <code>cases.jsonl</code> holds
 <code>input</code> and <code>expected</code>, or a <code>criteria</code>
 line for an LLM judge (needs <code>uv add --dev anthropic</code> and
 <code>ANTHROPIC_API_KEY</code> in your environment).</p>
-<h1 id="scripts">15. Scripts</h1>
+<h1 id="scripts">13. Scripts</h1>
 <p>All scripts are in <code>scripts/</code>. Run them from the root of
 your clone.</p>
 <table>
@@ -1402,13 +1407,14 @@ before big changes</td>
 </tr>
 <tr>
 <td><code>scripts/ci-local.sh</code></td>
-<td>Runs the checks of the CI workflow on your computer, before you
-push</td>
+<td>Runs the checks of the CI workflow on your computer, all at the same
+time, before you push. It reports every failure and keeps the log of a
+failed check.</td>
 <td>macOS, Linux, Git Bash</td>
 </tr>
 </tbody>
 </table>
-<h1 id="run-the-tests-of-this-repo">16. Run the tests of this repo</h1>
+<h1 id="run-the-tests-of-this-repo">14. Run the tests of this repo</h1>
 <table>
 <colgroup>
 <col style="width: 50%" />
@@ -1423,7 +1429,7 @@ push</td>
 <tbody>
 <tr>
 <td>Tests</td>
-<td><code>uv run --no-project --with pytest pytest -q tests</code></td>
+<td><code>uv run --no-project --with pytest --with pytest-xdist pytest -q -n auto --dist worksteal tests</code></td>
 </tr>
 <tr>
 <td>Lint and format check</td>
@@ -1436,18 +1442,19 @@ push</td>
 </tr>
 </tbody>
 </table>
+<p>If <code>scripts/ci-local.sh</code> says that the private-terms test
+was skipped, that run did not check for private terms.</p>
 <p>Change a guard: write a test first, run the tests, raise
 <code>version</code> in <code>claude/.claude-plugin/plugin.json</code>,
 add a dated section to <code>CHANGELOG.md</code>, commit, then run
 <code>claude plugin update safe-lean@dotfiles-public</code>. Claude Code
 copies a plugin once for each version: without a version change, the old
 guards keep running.</p>
-<h1 id="more">17. More</h1>
+<h1 id="more">15. More</h1>
 <ul>
 <li>Install steps, failure table and undo: <a href="README.md">README</a></li>
 <li>Setup notes and sandbox gotchas: <a href="docs/SETUP.md">docs/SETUP.md</a></li>
 <li>Design decisions: <a href="docs/decisions.md">docs/decisions.md</a></li>
-<li>The loop engine: <a href="docs/loop-engineering.md">docs/loop-engineering.md</a></li>
 <li>What changed in each version: <a href="CHANGELOG.md">CHANGELOG.md</a></li>
 <li>Claude Code docs: <a href="https://code.claude.com/docs" class="uri">https://code.claude.com/docs</a></li>
 </ul>
