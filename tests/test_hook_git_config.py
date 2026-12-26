@@ -104,7 +104,7 @@ CASES = [
 ]
 
 
-def run_hook(hook, repo, *args, sid="s1"):
+def run_hook(hook, repo, *args, sid="s1", hooks=HOOKS, **extra):
     """Run a hook as Claude Code does, with both opt-in gates switched on."""
     state = repo.parent
     (state / "optin").write_text("", encoding="utf-8")
@@ -116,6 +116,7 @@ def run_hook(hook, repo, *args, sid="s1"):
         CLAUDE_TEST_GATE_SKIP="",
         LIVE_CHECKOUT=str(repo),
         EVAL_RUN="",
+        **extra,
     )
     argv = [sys.executable, "-B"] if hook.endswith(".py") else [BASH]
     payload = {
@@ -125,7 +126,7 @@ def run_hook(hook, repo, *args, sid="s1"):
         "tool_input": {"command": "git commit -m x"},
     }
     return subprocess.run(
-        [*argv, str(HOOKS / hook), *args],
+        [*argv, str(hooks / hook), *args],
         input=json.dumps(payload),
         capture_output=True,
         text=True,
@@ -307,35 +308,62 @@ def test_env_keeps_a_value_the_caller_set():
     assert pairs["core.fsmonitor"] == "false" and pairs["core.hooksPath"] == "/dev/null"
 
 
-@pytest.mark.skipif(not BASH, reason="no bash")
-def test_the_fallback_without_the_helper_keeps_the_fixed_keys(tmp_path):
-    """The shell fallback must switch off what GIT_FIXED does."""
-    sys.path.insert(0, str(HOOKS))
-    import _git
+SHELL_GATES = [c for c in HOOK_CALLS if c[0].endswith(".sh")]
 
+
+@pytest.mark.skipif(not BASH, reason="no bash")
+@pytest.mark.parametrize("call", SHELL_GATES, ids=" ".join)
+def test_a_gate_runs_no_git_without_the_helper(probe, tmp_path, call):
+    """With no list of the drivers, nothing can switch them off."""
+    repo, marker, script = probe
     hooks = tmp_path / "hooks"
     hooks.mkdir()
-    shutil.copyfile(HOOKS / "_py.sh", hooks / "_py.sh")  # no _git.py beside it
-    keys = " ".join(_git.GIT_FIXED)
-    out = subprocess.run(
-        [
-            BASH,
-            "-c",
-            (
-                f'. "{(hooks / "_py.sh").as_posix()}"; safe_git . 2>/dev/null; '
-                f'for k in {keys}; do echo "$k=$(git config --get $k)"; done; '
-                'echo "$GIT_NO_LAZY_FETCH $GIT_ALLOW_PROTOCOL"'
-            ),
-        ],
-        cwd=tmp_path,
-        check=True,
-        capture_output=True,
-        text=True,
+    for name in ("_py.sh", "test_gate.sh", "lesson_gate.sh"):  # no _git.py beside them
+        shutil.copyfile(HOOKS / name, hooks / name)
+    run_hook("lesson_gate.sh", repo, "snapshot")
+    evil_config(repo, script, "filter.clean")
+    p = run_hook(call[0], repo, *call[1:], hooks=hooks)
+    assert p.returncode == 0 and not marker.exists()
+
+
+@pytest.mark.skipif(not BASH, reason="no bash")
+@pytest.mark.parametrize("name", [b"\xff", b"x\xffy"])
+@pytest.mark.parametrize("call", SHELL_GATES, ids=" ".join)
+def test_a_driver_name_with_an_invalid_byte_does_not_run(probe, call, name):
+    """In a UTF-8 locale, git's own key pattern skips such a name, and tr can stop at it."""
+    repo, marker, script = probe
+    utf8 = {"LC_ALL": "en_US.UTF-8", "LANG": "en_US.UTF-8"}
+    run_hook("lesson_gate.sh", repo, "snapshot", **utf8)
+    with (repo / ".git" / "config").open("ab") as f:
+        f.write(b'[filter "' + name + b'"]\n\tclean = ' + os.fsencode(script) + b"\n")
+    (repo / ".git" / "info").mkdir(exist_ok=True)
+    (repo / ".git" / "info" / "attributes").write_bytes(b"* filter=" + name + b"\n")
+    run_hook(call[0], repo, *call[1:], **utf8)
+    assert not marker.exists()
+
+
+@pytest.mark.skipif(not BASH, reason="no bash")
+@pytest.mark.skipif(os.name == "nt", reason="the slow tee is a POSIX script")
+@pytest.mark.parametrize("gate", ["test_gate.sh", "lesson_gate.sh"])
+def test_the_same_tree_has_the_same_fingerprint_on_a_slow_computer(probe, gate):
+    """A gate must not see a change because two programs wrote in another order."""
+    repo, _marker, _script = probe
+    (repo / "tests" / "test_a.py").write_text(
+        "def test_a():\n    assert 0\n", encoding="utf-8"
+    )
+    assert run_hook(gate, repo, "snapshot").returncode == 0
+    slow = repo.parent / "slow"
+    slow.mkdir()
+    tee = slow / "tee"
+    tee.write_text(
+        '#!/bin/sh\nall=$(cat)\necho "$all"\nsleep 0.5\necho "$all" >"$1"\n',
         encoding="utf-8",
-        env=env_for(tmp_path),
-    ).stdout.splitlines()
-    assert out[:-1] == [f"{k}={v}" for k, v in _git.GIT_FIXED.items()]
-    assert out[-1] == " ".join(_git.GIT_NO_FETCH.values())
+    )
+    tee.chmod(0o755)
+    path = f"{slow}{os.pathsep}{os.environ['PATH']}"
+    args = ["check"] if gate == "lesson_gate.sh" else []
+    p = run_hook(gate, repo, *args, PATH=path)
+    assert p.returncode == 0, p.stderr
 
 
 @pytest.mark.skipif(not BASH, reason="no bash")

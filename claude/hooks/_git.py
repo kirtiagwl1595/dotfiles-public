@@ -32,8 +32,11 @@ GIT_FIXED = {
 # A read in a partial clone can fetch a missing object, over a transport the repo names
 GIT_NO_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
 # Drivers have free names (filter.<name>.clean), so they are read from the repo config.
-GIT_DRIVER = (
-    r"^(filter|diff|merge)\..+\.(clean|smudge|process|textconv|command|driver)$"
+# Matched here and not by `git config --get-regexp`: that one reads the locale, and in UTF-8 it
+# skips a name with an invalid byte, so the driver would stay on.
+GIT_DRIVER = re.compile(
+    rb"(filter|diff|merge)\..+\.(clean|smudge|process|textconv|command|driver)",
+    re.DOTALL,
 )
 # Not the system or global drivers (Git LFS): the user chose those, and a blank one breaks git
 REPO_SCOPES = (b"local", b"worktree")
@@ -46,15 +49,16 @@ def _git_driver_keys(cwd):
 
     # Bytes: text mode turns a \r inside a driver name into \n, and the override would miss
     out = subprocess.run(
-        ["git", "-C", cwd, "config", "--show-scope", "-z", "--get-regexp", GIT_DRIVER],
+        ["git", "-C", cwd, "config", "--show-scope", "-z", "--list"],
         capture_output=True,
         check=False,
     ).stdout.split(b"\0")
-    return tuple(
-        os.fsdecode(rec.split(b"\n", 1)[0])
+    keys = (
+        rec.split(b"\n", 1)[0]
         for scope, rec in zip(out[::2], out[1::2])
         if scope in REPO_SCOPES
     )
+    return tuple(os.fsdecode(k) for k in keys if GIT_DRIVER.fullmatch(k))
 
 
 def safe_git_env(cwd, base=None):

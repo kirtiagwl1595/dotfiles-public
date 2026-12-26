@@ -20,7 +20,7 @@ print("\x1f".join(str(d.get(k) or "") for k in ("cwd", "session_id", "stop_hook_
 ' "$input") || exit 0
 
 cd "$cwd" 2>/dev/null || exit 0
-safe_git "$PWD"
+safe_git "$PWD" || exit 0
 root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 # Other people's repos (read-only clones): their conftest would run outside the sandbox
 # The list splits on ":" (or ";"), but a Windows drive "C:" keeps its colon
@@ -39,9 +39,12 @@ cd "$root" || exit 0
 state=${sid:+${TMPDIR:-/tmp}/claude-tests-$sid}
 
 fingerprint() { # the .py changes against HEAD, plus untracked .py contents
+  local new
+  new=$(git ls-files -o --exclude-standard -- '*.py')
   {
     git diff --no-ext-diff --ignore-submodules=dirty HEAD --binary -- '*.py'
-    git ls-files -o --exclude-standard -- '*.py' | tee /dev/stderr | git hash-object --stdin-paths
+    # One after the other: two writers in one pipe can change the order, and so the hash
+    [[ -z $new ]] || { echo "$new" && git hash-object --stdin-paths <<<"$new"; }
   } 2>&1 | sha | cut -d' ' -f1
 }
 

@@ -49,6 +49,7 @@ What you do:
 
 ### Security
 - Hooks run git with a safe config, so a repo config cannot make a hook run a command (file system monitor, Git hooks, filter and textconv drivers, signature program, submodule config, lazy fetch of a partial clone).
+- If the list of these commands cannot be read, `test_gate` and `lesson_gate` run no git in that folder and do nothing.
 - Shell hooks start Python isolated, so a `json.py` in the project folder is not loaded.
 - A forced branch delete and a git command that skips the Git hooks (`--no-verify`, and `-n` for `commit` and `am`) ask, in each spelling that git accepts.
 - `uv`, `uvx` or `pipx` that starts `hf` or `huggingface-cli` with a command on the ask list asks.
@@ -60,6 +61,7 @@ What you do:
 - `scripts/import-bundle.sh` shows the output of git when the push fails.
 - `test_gate` uses the repo's own `.venv` when it has pytest (Windows: `.venv\Scripts\python.exe`).
 - In a plugin eval run, `notify` stays quiet.
+- `test_gate` and `lesson_gate` no longer report a change when nothing changed. On a busy computer, two programs could write in another order and change the hash.
 
 ## [0.3.0] - 2026-11-23
 

@@ -19,7 +19,7 @@ print("\x1f".join(str(d.get(k) or "") for k in ("cwd", "session_id", "stop_hook_
 
 [[ -n $sid ]] || exit 0 # no id: sessions would share one state file
 cd "$cwd" 2>/dev/null || exit 0
-safe_git "$PWD"
+safe_git "$PWD" || exit 0
 root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 cd "$root" || exit 0
 # A worktree shares the main checkout's .git; lessons live there (removing a worktree deletes its ignored files)
@@ -32,12 +32,14 @@ state="${TMPDIR:-/tmp}/claude-lesson-$sid"
 skip=(':(exclude).claude/lessons' ':(exclude).claude/worktrees')
 
 fingerprint() { # hash of every change against HEAD, plus untracked file contents
-  local base
+  local base new
   base=$(git rev-parse --verify -q HEAD || git hash-object -t tree /dev/null)
+  new=$(git ls-files -o --exclude-standard -- . "${skip[@]}")
   {
     git diff --no-ext-diff --ignore-submodules=dirty "$base" --binary -- . "${skip[@]}"
     # one git process hashes all untracked files; their names go in the hash too
-    git ls-files -o --exclude-standard -- . "${skip[@]}" | tee /dev/stderr | git hash-object --stdin-paths
+    # (one after the other: two writers in one pipe can change the order, and so the hash)
+    [[ -z $new ]] || { echo "$new" && git hash-object --stdin-paths <<<"$new"; }
   } 2>&1 | sha | cut -d' ' -f1
 }
 
@@ -75,7 +77,7 @@ check)
     [[ $snap != "$(fingerprint)" ]] && work=1
   else
     if cd "$start_root" 2>/dev/null; then
-      safe_git "$start_root" # it can be another repo, with drivers of its own
+      safe_git "$start_root" || exit 0 # it can be another repo, with drivers of its own
       { [[ $snap != "$(fingerprint)" ]] || own_commits; } && work=1
       cd "$root" || exit 0
     fi

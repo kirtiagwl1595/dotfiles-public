@@ -30,12 +30,17 @@ _forget_the_callers_repo()
 
 
 @pytest.fixture(autouse=True)
-def machine_free_git(monkeypatch):
+def machine_free_git(monkeypatch, tmp_path_factory):
     """Throwaway test repos must not take settings from the developer's own git config:
     no signing key (a sandbox can hide it), and no global ignore file, which can ignore the
-    very files a test commits. os.devnull is "nul" on Windows, which git reads; an empty
-    value would not survive in a Windows environment."""
-    pairs = [("commit.gpgsign", "false"), ("core.excludesFile", os.devnull)]
+    very files a test commits. A real empty file: `git add` on Windows stops at "nul", and an
+    empty value would not survive in a Windows environment."""
+    no_ignore = tmp_path_factory.getbasetemp() / "empty-gitignore"
+    no_ignore.touch()
+    pairs = [
+        ("commit.gpgsign", "false"),
+        ("core.excludesFile", no_ignore.as_posix()),
+    ]
     monkeypatch.setenv("GIT_CONFIG_COUNT", str(len(pairs)))
     for i, (key, value) in enumerate(pairs):
         monkeypatch.setenv(f"GIT_CONFIG_KEY_{i}", key)
