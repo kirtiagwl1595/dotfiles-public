@@ -16,7 +16,7 @@ from hookrun import HOOKS, IDENTITY, env_for
 BASH = shutil.which("bash")
 
 
-def git(repo, *args, **kw):
+def git(repo, *args):
     return subprocess.run(
         ["git", "-C", str(repo), *args],
         check=True,
@@ -24,7 +24,6 @@ def git(repo, *args, **kw):
         text=True,
         encoding="utf-8",
         env=env_for(**IDENTITY),
-        **kw,
     ).stdout.strip()
 
 
@@ -63,8 +62,13 @@ def signed_head(repo):
         "author a <a@b> 1 +0000\ncommitter a <a@b> 1 +0000\n"
         "gpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n\nsigned\n"
     )
-    commit = git(repo, "hash-object", "-t", "commit", "-w", "--stdin", input=body)
-    git(repo, "update-ref", "HEAD", commit)
+    commit = subprocess.run(
+        ["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"],
+        input=body.encode(),  # bytes: text mode on Windows writes \r\n, and git refuses it
+        capture_output=True,
+        check=True,
+    ).stdout.decode()
+    git(repo, "update-ref", "HEAD", commit.strip())
 
 
 def attributes(repo, line):

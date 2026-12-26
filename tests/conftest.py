@@ -40,6 +40,8 @@ def machine_free_git(monkeypatch, tmp_path_factory):
     pairs = [
         ("commit.gpgsign", "false"),
         ("core.excludesFile", no_ignore.as_posix()),
+        # Else a commit starts git in the background, and its lock file comes and goes
+        ("maintenance.auto", "false"),
     ]
     monkeypatch.setenv("GIT_CONFIG_COUNT", str(len(pairs)))
     for i, (key, value) in enumerate(pairs):
