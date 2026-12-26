@@ -17,7 +17,7 @@ SKILLS = sorted(
     for skill in (plugin / "skills").iterdir()
     if not skill.name.startswith(".")
 )
-THIRD_PARTY = ("addy-picks", "ecc-picks", "hf-picks")
+THIRD_PARTY = ("ecc-picks", "hf-picks")
 
 
 def frontmatter(skill):

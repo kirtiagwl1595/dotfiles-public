@@ -63,3 +63,11 @@ def test_a_refunded_order_does_not_count():
     assert summary(orders) == {"orders": 1, "revenue_cents": 100}
 PY
 git add -A && git commit -q -m init
+# pytest for the agent. The eval run rebuilds PATH (a tool added by run.sh is not on it), it has no pytest,
+# and its sandbox blocks pypi. So vendor pytest into the workspace root: `python3 -m pytest` finds it there.
+# The copies stay out of git (.git/info/exclude), so `git ls-files` shows the project only.
+vendor=$(mktemp -d)
+uv pip install --quiet --python python3 --target "$vendor" pytest
+for f in "$vendor"/*; do
+  mv "$f" . && echo "/$(basename "$f")" >>.git/info/exclude
+done

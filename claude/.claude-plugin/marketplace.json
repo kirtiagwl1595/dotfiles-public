@@ -20,11 +20,6 @@
       "description": "Picked ECC skill (eval-harness), MIT, pinned 2.2.3"
     },
     {
-      "name": "addy-picks",
-      "source": "./plugins/addy-picks",
-      "description": "Picked agent-skills skill (doubt-driven-development), MIT, pinned 301b02b, edited"
-    },
-    {
       "name": "hf-picks",
       "source": "./plugins/hf-picks",
       "description": "Picked Hugging Face skill (hf-cli), Apache 2.0, pinned 25910b3; leave it disabled until needed"

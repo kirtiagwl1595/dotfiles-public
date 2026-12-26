@@ -50,6 +50,16 @@ Where a step exists only to establish a precondition, require the *artifact that
 
 Wherever the doc tells the reader to communicate something to a third party, provide the exact message, ready to send, in a visually distinct block with a copy affordance. Each instruction in the message carries its reason in the same sentence ("this error is expected and confirms your account was registered: please send me a screenshot"); a stated reason materially improves compliance. Keep the register neutral-professional; note that the reader may rephrase.
 
+## Completeness
+
+The reader uses the doc as the full record and does not read the sources again, so a point you leave out is lost to them.
+
+- Keep each point tight, but do not shorten the doc by leaving points out. Do not set yourself a word, page or item target.
+- Keep the summary short and let the body run as long as the material needs.
+- Cutting a section that does not apply, or a sentence that states the obvious, is still right.
+- In a design or reference doc, a link to the code that owns a detail counts as complete. Do not copy the detail.
+- Before delivery, compare the doc with each source, point by point. Add each missing point, or tell the user which point you left out and why.
+
 ## Register
 
 Internal technical docs are professional, not conversational. The failures are consistent and specific: check for each:
@@ -91,10 +101,10 @@ Core rules that apply regardless:
 
 ## Design and reference docs
 
-For a design doc, spec or reference doc, the runbook structure above does not apply. Use these rules. They match the template in `templates/project/docs/README.md`.
+For a design doc, spec or reference doc, the runbook structure above does not apply. Use these rules. They match the template in `templates/common/docs/README.md`.
 
-- **Same PR.** A behaviour change updates its living doc in the same change (Google engineering practices).
-- **Now, or Planned.** State what exists now. Mark each unbuilt item `Planned (<milestone>)`. Delete dead text. EGM rates a doc that contradicts the code as a Blocker.
+- **Same commit.** A behaviour change updates its living doc in the same commit as the code (Google engineering practices).
+- **Now, or Planned.** State what exists now. Mark each unbuilt item `Planned (<milestone>)`. Delete dead text. A doc that contradicts the code is a blocker.
 - **Living and dated apart.** Rules go in living docs. Measured numbers, run IDs and dates go in dated records (Diátaxis separates reference from other content).
 - **Decisions are records.** Do not edit an accepted decision. A new one supersedes it and lists the sections it changes (AWS ADR guidance).
 - **State a contract once.** Define it in one place and link the code symbol for fields, flags and defaults. Say this policy in the repo, so reviewers do not ask for copies.

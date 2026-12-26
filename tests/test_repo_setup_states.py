@@ -77,6 +77,7 @@ def repo_setup_lines(repos, *args):
 
 
 NOTE = "  (no CLAUDE.md: run `claude` there, then /setup-repo)"
+NO_AGENTS = "  (no AGENTS.md: other AI tools do not get the rules, run /setup-repo)"
 SCAN = "  ✓ scanning ~/git"
 DIRTY = "  ! dirty: has uncommitted changes, skipped (commit or stash, then run again)"
 TEAM = "  ✓ team: team repo, skipped (only your own repos are changed; SAFE_LEAN_REPOS_ALL=1 for all)"
@@ -120,7 +121,7 @@ def test_repo_setup_prints_one_line_per_repo_state(repos, monkeypatch):
     assert repo_setup_lines(repos, "plan", str(repos)) == [
         SCAN,
         DIRTY,
-        "  ✓ done is Claude-forward",
+        "  ✓ done is Claude-forward" + NO_AGENTS,
         SECRET.format("leaky", ".env"),
         HINT,
         TODO.format("leaky", "python", FILES) + NOTE,
@@ -130,12 +131,12 @@ def test_repo_setup_prints_one_line_per_repo_state(repos, monkeypatch):
         TEAM,
         SECRET.format("warned", "CLAUDE.local.md"),
         HINT,
-        TODO.format("group/web", "node", FILES),
+        TODO.format("group/web", "node", FILES) + NO_AGENTS,
     ]
     assert repo_setup_lines(repos, "apply", str(repos)) == [
         SCAN,
         DIRTY,
-        "  ✓ done is Claude-forward",
+        "  ✓ done is Claude-forward" + NO_AGENTS,
         SECRET.format("leaky", ".env"),
         HINT,
         DONE.format("leaky", FILES) + NOTE,
@@ -145,13 +146,13 @@ def test_repo_setup_prints_one_line_per_repo_state(repos, monkeypatch):
         TEAM,
         SECRET.format("warned", "CLAUDE.local.md"),
         HINT,
-        DONE.format("group/web", FILES),
+        DONE.format("group/web", FILES) + NO_AGENTS,
     ]
     ready = [READY.format(n) + NOTE for n in ("py-proj", "r-proj")]
     assert repo_setup_lines(repos, "plan", str(repos)) == [
         SCAN,
         DIRTY,
-        "  ✓ done is Claude-forward",
+        "  ✓ done is Claude-forward" + NO_AGENTS,
         SECRET.format("leaky", ".env"),
         HINT,
         READY.format("leaky") + NOTE,
@@ -160,20 +161,20 @@ def test_repo_setup_prints_one_line_per_repo_state(repos, monkeypatch):
         TEAM,
         SECRET.format("warned", "CLAUDE.local.md"),
         HINT,
-        READY.format("group/web"),
+        READY.format("group/web") + NO_AGENTS,
     ]
     assert repo_setup_lines(repos, "apply", str(repos), "--untrack") == [
         SCAN,
         DIRTY,
-        "  ✓ done is Claude-forward",
+        "  ✓ done is Claude-forward" + NO_AGENTS,
         SECRET.format("leaky", ".env"),
         DONE.format("leaky", "untrack .env") + NOTE,  # the files are on the branch
         DETACHED,
         *ready,
         TEAM,
         SECRET.format("warned", "CLAUDE.local.md"),
-        DONE.format("warned", "untrack CLAUDE.local.md"),
-        READY.format("group/web"),
+        DONE.format("warned", "untrack CLAUDE.local.md") + NO_AGENTS,
+        READY.format("group/web") + NO_AGENTS,
     ]
 
 
@@ -317,7 +318,10 @@ def done_on_main_seen_from_a_feature_branch(repos, repo):
     [
         (ready_branch, [READY.format("case") + NOTE]),
         (main_moved_on, [READY.format("case") + NOTE]),
-        (more_work_on_the_branch, [READY.format("case")]),  # CLAUDE.md waits there
+        (
+            more_work_on_the_branch,
+            [READY.format("case") + NO_AGENTS],
+        ),  # CLAUDE.md there
         (line_after_the_block, [READY.format("case") + NOTE]),
         (squash_merged, ["  ✓ case is Claude-forward" + NOTE]),
         (

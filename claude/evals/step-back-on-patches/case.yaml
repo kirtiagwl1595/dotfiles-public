@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: step-back-on-patches
-tags: [behaviour, trigger]
-context:
-  scaffold_script: scaffold.sh

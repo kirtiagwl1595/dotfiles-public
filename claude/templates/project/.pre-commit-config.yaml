@@ -1,6 +1,6 @@
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.14.0
+    rev: v0.17.6
     hooks:
       - id: ruff-check
         args: [--fix]
@@ -16,4 +16,13 @@ repos:
     hooks:
       - id: gitleaks-system
         # `gitleaks git --staged` scans the index itself and rejects file-name arguments.
+        pass_filenames: false
+  - repo: local
+    hooks:
+      # Every AI tool commits through this, so the doc rules hold without Claude's hooks.
+      - id: pytest
+        name: uv run pytest -q
+        entry: uv run pytest -q
+        language: system
+        always_run: true
         pass_filenames: false
