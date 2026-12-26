@@ -28,6 +28,9 @@ safe_git() {
   local git_env
   git_env=$(pyrun -B "$(dirname "${BASH_SOURCE[0]}")/_git.py" env "$1" 2>/dev/null) || return 1
   eval "$git_env"
+  # Git Bash rewrites a value that looks like a path when it starts git.exe. The key of a
+  # filter named `a:/b` would then name another filter. No effect on macOS and Linux.
+  export MSYS2_ENV_CONV_EXCL="GIT_CONFIG_KEY_${MSYS2_ENV_CONV_EXCL:+;$MSYS2_ENV_CONV_EXCL}"
 }
 
 # One path form for every comparison and key: forward slashes, as `git rev-parse` prints them

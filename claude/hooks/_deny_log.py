@@ -30,6 +30,8 @@ from pathlib import Path
 
 NAME = "deny-log.tsv"
 REPEAT_S = 600
+# A Windows lock denies reads and writes of the locked bytes: stay far behind the text
+LOCK_AT = 1 << 30
 STAMP_NAME = "deny-report-last"
 WEEK_DAYS = 7
 HEADLINE_GUARD = "guard_secrets"  # the report headline counts this guard
@@ -66,9 +68,34 @@ def write(kind, guard, data, check=None):
         ]
     )
     path = Path(os.environ["CLAUDE_PLUGIN_DATA"]) / NAME
-    # One short append is atomic enough for parallel hooks (O_APPEND, under PIPE_BUF)
-    with path.open("a", encoding="utf-8") as f:
-        f.write(line + "\n")
+    append(path, (line + "\n").encode())
+
+
+def append(path, data):
+    """Append in one write. macOS and Linux keep parallel appends apart (O_APPEND). Windows
+    seeks and then writes, so there a lock on one byte far behind the end holds others off."""
+    with open(path, "ab", buffering=0) as f:
+        locked = os.name == "nt" and lock_byte(f)
+        f.write(data)
+        if locked:
+            import msvcrt
+
+            f.seek(LOCK_AT)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def lock_byte(f):
+    """True with the lock. After 1 second False: a metric must not hold up a tool call."""
+    import msvcrt
+
+    f.seek(LOCK_AT)
+    for _ in range(100):
+        try:
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError:
+            time.sleep(0.01)
+    return False
 
 
 def default_log():

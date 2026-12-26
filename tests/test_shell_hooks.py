@@ -93,6 +93,23 @@ def test_gate_blocks_red_tests(project):
     assert "failed" in err.lower()
 
 
+def test_gate_runs_the_tests_with_the_users_own_git_settings(project, tmp_path_factory):
+    # The gate's own git calls are locked down; a project whose tests clone must still pass
+    out = tmp_path_factory.mktemp("out")
+    (project / "tests" / "test_clone.py").write_text(
+        "import subprocess\n"
+        "def test_clone():\n"
+        f"    to = {(out / 'c').as_posix()!r}\n"
+        "    subprocess.run(['git', 'clone', '-q', '.', to], check=True)\n"
+        "    p = subprocess.run(['git', 'config', '--get', 'core.fsmonitor'])\n"
+        "    assert p.returncode == 1\n",
+        encoding="utf-8",
+    )
+    code, _, err = run(GATE, {"cwd": str(project)})
+    assert code == 0, err
+    assert (out / "c").is_dir()
+
+
 def test_gate_never_runs_a_skipped_clone(project, tmp_path_factory):
     # CLAUDE_TEST_GATE_SKIP names repos you only read: their conftest must not run outside the sandbox
     base = tmp_path_factory.mktemp("home")

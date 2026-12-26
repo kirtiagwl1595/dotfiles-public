@@ -393,3 +393,27 @@ def test_the_report_finds_the_log_of_this_plugin_without_the_variable(tmp_path):
         check=False,
     )
     assert "all guards (30 days): 1 denies" in p.stdout
+
+
+def test_parallel_hooks_write_whole_lines(tmp_path):
+    """Claude Code runs the hooks of parallel tool calls at the same time."""
+    script = tmp_path / "guard_bash.py"
+    script.write_text(
+        "import sys\n"
+        f"sys.path.insert(0, {str(HOOKS)!r})\n"
+        "import _deny_log\n"
+        "for _ in range(100):\n"
+        "    _deny_log.write('deny', 'guard_pip', {'session_id': sys.argv[1]}, 'x' * 30)\n",
+        encoding="utf-8",
+    )
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-B", str(script), f"s-{i}" * (i + 1)],
+            env=hook_env(tmp_path),
+        )
+        for i in range(6)
+    ]
+    assert [p.wait(timeout=60) for p in procs] == [0] * 6
+    lines = log_lines(tmp_path)
+    assert len(lines) == 600
+    assert not [x for x in lines if not LINE.fullmatch(x)]

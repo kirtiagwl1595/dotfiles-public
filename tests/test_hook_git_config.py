@@ -186,7 +186,6 @@ def test_git_helpers_ignore_commands_in_repo_config(probe, case):
 
 
 @pytest.mark.skipif(not BASH, reason="no bash")
-@pytest.mark.skipif(os.name == "nt", reason="a \\r in a config name: POSIX only")
 def test_a_driver_name_with_a_carriage_return_is_switched_off(probe):
     """pyrun removes every \\r from what Python prints, so the export must not hold one."""
     repo, marker, script = probe
@@ -309,7 +308,7 @@ def test_env_keeps_a_value_the_caller_set():
         env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"]
         for i in range(int(env["GIT_CONFIG_COUNT"]))
     }
-    assert pairs["core.fsmonitor"] == "false" and pairs["core.hooksPath"] == "/dev/null"
+    assert pairs["core.fsmonitor"] == "false" and pairs["core.hooksPath"] == os.devnull
 
 
 SHELL_GATES = [c for c in HOOK_CALLS if c[0].endswith(".sh")]
@@ -343,6 +342,30 @@ def test_a_driver_name_with_an_invalid_byte_does_not_run(probe, call, name):
     (repo / ".git" / "info").mkdir(exist_ok=True)
     (repo / ".git" / "info" / "attributes").write_bytes(b"* filter=" + name + b"\n")
     run_hook(call[0], repo, *call[1:], **utf8)
+    assert not marker.exists()
+
+
+@pytest.mark.skipif(not BASH, reason="no bash")
+@pytest.mark.parametrize("name", ["a:/b", "a=/b"])
+@pytest.mark.parametrize("call", SHELL_GATES, ids=" ".join)
+def test_a_driver_name_that_looks_like_a_path_does_not_run(probe, call, name):
+    """Git Bash turns such an environment value into a Windows path."""
+    repo, marker, script = probe
+    run_hook("lesson_gate.sh", repo, "snapshot")
+    git(repo, "config", f"filter.{name}.clean", script)
+    attributes(repo, f"*.py filter={name}")
+    run_hook(call[0], repo, *call[1:])
+    assert not marker.exists()
+
+
+@pytest.mark.skipif(not BASH, reason="no bash")
+def test_a_gate_still_works_in_a_repo_with_a_driver(probe):
+    """No marker is not enough: a git that stops at the empty value leaves none either."""
+    repo, marker, script = probe
+    evil_config(repo, script, "filter.clean")
+    assert run_hook("lesson_gate.sh", repo, "snapshot").returncode == 0
+    (repo / "more.py").write_text("z = 1\n", encoding="utf-8")
+    assert run_hook("lesson_gate.sh", repo, "check").returncode == 2
     assert not marker.exists()
 
 

@@ -55,7 +55,7 @@
       {"name": "age", "brew": "age", "apt": "age", "winget": "FiloSottile.age", "desc": "file encryption (scripts/backup-home.sh uses it)"}
     ]},
     "rust": {"title": "Rust toolchain (claude/rules/rust.md)", "packages": [
-      {"name": "rustup", "brew": "rustup", "apt": null, "winget": "Rustlang.Rustup", "desc": "Rust toolchain installer; then run: rustup default stable", "note": "apt: only in new releases; use https://rustup.rs"},
+      {"name": "rustup", "brew": "rustup", "apt": null, "winget": "Rustlang.Rustup", "desc": "Rust toolchain installer; then run: rustup default stable. Windows: also needs the Visual Studio C++ Build Tools", "note": "apt: only in new releases; use https://rustup.rs"},
       {"name": "cargo-audit", "brew": "cargo-audit", "apt": null, "winget": null, "desc": "known vulnerabilities in Cargo.lock", "note": "apt and winget: install with cargo install cargo-audit"}
     ]},
     "apps": {"title": "Desktop apps", "packages": [

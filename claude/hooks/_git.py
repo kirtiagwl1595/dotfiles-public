@@ -22,7 +22,7 @@ import sys
 # gets --no-ext-diff.
 GIT_FIXED = {
     "core.fsmonitor": "false",
-    "core.hooksPath": "/dev/null",
+    "core.hooksPath": os.devnull,  # "nul" on Windows, where /dev/null/x is a real path
     # log and show check a signature with gpg.program, a command the repo can name
     "log.showSignature": "false",
     # Both start a second git inside a submodule, whose drivers are not in the list below

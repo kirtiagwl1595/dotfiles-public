@@ -3,9 +3,13 @@ and a repo with rules for Claude only is told so."""
 
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
-from hookrun import IDENTITY, ROOT, env_for
+from hookrun import IDENTITY, ROOT, can_symlink, env_for
+
+sys.path.insert(0, str(ROOT / "claude"))
+import repo_setup
 
 SCRIPT = ROOT / "claude" / "repo_setup.py"
 BRANCH = "chore/claude-forward"
@@ -47,10 +51,24 @@ def apply(repo):
     ).stdout
 
 
-@pytest.mark.skipif(
-    sys.platform == "win32", reason="a symlink needs a privilege on Windows"
-)
+def test_without_the_right_to_link_the_commit_goes_on(tmp_path, monkeypatch):
+    repo, tree = tmp_path / "web", tmp_path / "tree"
+    make_repo(repo, {"package.json": "{}\n", ".gitignore": "node_modules/\n"})
+    (repo / "node_modules").mkdir()
+    (repo / "node_modules/dep.js").write_text("x\n", encoding="utf-8")
+    tree.mkdir()
+
+    def denied(*_args, **_kw):
+        raise OSError("A required privilege is not held by the client")
+
+    monkeypatch.setattr(Path, "symlink_to", denied)
+    assert repo_setup.link_node_modules(repo, tree) == []
+    assert not list(tree.iterdir())
+
+
 def test_a_commit_check_finds_node_modules_and_leaves_them_alone(tmp_path):
+    if not can_symlink(tmp_path):
+        pytest.skip("this user may not make symlinks")
     repo = tmp_path / "web"
     make_repo(
         repo,

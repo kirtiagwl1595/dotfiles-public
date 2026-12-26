@@ -42,7 +42,7 @@ On macOS and Linux the sandbox denies writes to `~/git/<name>` from another fold
 The sandbox does not open crates.io, so the first `cargo` command that downloads a crate asks to run outside the sandbox.
 
 ## Rust project
-Only when the user asks for Rust. Use this instead of steps 2 to 5. It needs `cargo` (install it with rustup); with no `cargo`, say so and stop.
+Only when the user asks for Rust. Use this instead of steps 2 to 5. It needs `cargo` (install it with rustup); with no `cargo`, say so and stop. On Windows it also needs the Visual Studio C++ Build Tools with the C++ workload: without them, `cargo test` finds no linker.
 1. Add the standard first: `SCAFFOLD rust ~/git/<name>`. It writes AGENTS.md, CLAUDE.md, ARCHITECTURE.md, docs/, .pre-commit-config.yaml, and `src/main.rs` with the crate-root attributes `#![forbid(unsafe_code)]` and `#![deny(clippy::unwrap_used, clippy::expect_used)]` and one test.
 2. Then create the crate around it: `cargo init --bin ~/git/<name>`. It keeps the `src/main.rs` that is there. Do not use `cargo new`: it stops when the folder exists.
 3. In `~/git/<name>`, add the release profile: `cat "${CLAUDE_PLUGIN_ROOT}/templates/cargo-release-profile.toml" >> Cargo.toml` (strip, lto, codegen-units = 1, panic = "abort").

@@ -763,7 +763,8 @@ They need <code>gitleaks</code> on PATH: it is in the
 <h2 id="rust">Rust</h2>
 <p>Rust is an option for a new project. Python stays the default. Ask
 for it, for example “start a new Rust project called log-filter”. You
-need <code>cargo</code> (install it with <code>rustup</code>).</p>
+need <code>cargo</code> (install it with <code>rustup</code>). On
+Windows you also need the Visual Studio C++ Build Tools.</p>
 <p>The sandbox does not open crates.io or the cargo caches. A command
 that downloads crates runs outside the sandbox, so Claude asks you
 first. <code>cargo install</code>, <code>cargo publish</code> and

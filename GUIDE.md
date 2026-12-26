@@ -230,7 +230,7 @@ The commit checks start after `uvx pre-commit install`. They need `gitleaks` on 
 
 ## Rust
 
-Rust is an option for a new project. Python stays the default. Ask for it, for example "start a new Rust project called log-filter". You need `cargo` (install it with `rustup`).
+Rust is an option for a new project. Python stays the default. Ask for it, for example "start a new Rust project called log-filter". You need `cargo` (install it with `rustup`). On Windows you also need the Visual Studio C++ Build Tools.
 
 The sandbox does not open crates.io or the cargo caches. A command that downloads crates runs outside the sandbox, so Claude asks you first. `cargo install`, `cargo publish` and `cargo login` also ask.
 

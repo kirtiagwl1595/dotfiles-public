@@ -37,6 +37,40 @@ def fake_tool(bin_dir, name):
     return path
 
 
+CLAUDE_STUB = """import pathlib, sys
+here = pathlib.Path(__file__).parent
+words = " ".join(sys.argv[1:])
+with open(here / "claude.log", "a", encoding="utf-8") as f:
+    f.write(words + "\\n")
+if words in ("plugin list", "plugin marketplace list"):
+    sys.stdout.buffer.write((here / "list.txt").read_bytes())
+if words.startswith("plugin uninstall "):
+    print("uninstall says no")
+    sys.exit(UNINSTALL_EXIT)
+"""
+
+
+def fake_claude(tmp_path, listed="", uninstall_exit=0):
+    """(folder for PATH, log) of a claude that logs each call and lists `listed` as installed."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    script = bin_dir / "stub.py"
+    script.write_text(
+        CLAUDE_STUB.replace("UNINSTALL_EXIT", str(uninstall_exit)), encoding="utf-8"
+    )
+    (bin_dir / "list.txt").write_text(listed + "\n", encoding="utf-8")
+    if WIN:  # npm installs claude as a .cmd file too
+        text = f'@"{sys.executable}" "{script}" %*\r\n'
+        (bin_dir / "claude.cmd").write_bytes(text.encode())
+    else:
+        stub = bin_dir / "claude"
+        stub.write_text(
+            f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8"
+        )
+        stub.chmod(0o755)
+    return bin_dir, bin_dir / "claude.log"
+
+
 def fake_managers(tmp_path, *names):
     bin_dir = tmp_path / "fakebin"
     for name in names:

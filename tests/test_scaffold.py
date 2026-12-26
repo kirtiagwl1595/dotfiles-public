@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 import pytest
-from hookrun import ROOT, env_for
+from hookrun import ROOT, can_symlink, env_for
 
 sys.path.insert(0, str(ROOT / "claude"))
 import scaffold
@@ -196,16 +196,20 @@ def test_the_platform_is_read_from_the_machine_by_default(tmp_path):
     assert (tmp_path / ALLOW).exists() == (os.name != "nt")
 
 
-@pytest.mark.skipif(
-    sys.platform == "win32", reason="a symlink needs a privilege on Windows"
-)
 @pytest.mark.parametrize("link", ["docs", "AGENTS.md"])
 def test_a_link_out_of_the_project_is_not_followed(tmp_path, link):
     outside = tmp_path / "outside"
     outside.mkdir()
     root = tmp_path / "p"
     root.mkdir()
-    (root / link).symlink_to(outside / ("new.md" if "." in link else ""))
+    if sys.platform == "win32" and link == "docs":
+        import _winapi
+
+        _winapi.CreateJunction(str(outside), str(root / link))  # needs no right
+    elif can_symlink(tmp_path):
+        (root / link).symlink_to(outside / ("new.md" if "." in link else ""))
+    else:
+        pytest.skip("this user may not make symlinks")
     result = run("python", root)
     assert result.returncode == 2 and link in result.stderr
     assert not files(outside)

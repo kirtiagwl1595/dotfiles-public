@@ -20,6 +20,7 @@ print("\x1f".join(str(d.get(k) or "") for k in ("cwd", "session_id", "stop_hook_
 ' "$input") || exit 0
 
 cd "$cwd" 2>/dev/null || exit 0
+own_count=${GIT_CONFIG_COUNT:-} # before safe_git adds its own values after these
 safe_git "$PWD" || exit 0
 root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 # Other people's repos (read-only clones): their conftest would run outside the sandbox
@@ -75,7 +76,13 @@ if ((${#cmd[@]} == 0)); then
   [[ -x $UV ]] || exit 0
   cmd=("$UV" run --quiet --with pytest pytest -q -x)
 fi
-if ! out=$("${cmd[@]}" 2>&1); then
+# The tests get the user's own git settings back: with the safe ones, a test that clones fails
+run_tests() {
+  unset GIT_NO_LAZY_FETCH GIT_ALLOW_PROTOCOL GIT_CONFIG_COUNT
+  [[ -z $own_count ]] || export GIT_CONFIG_COUNT=$own_count
+  "${cmd[@]}"
+}
+if ! out=$(run_tests 2>&1); then # $(...) is a subshell: the hook keeps the safe values
   [[ -n $state ]] && echo "$now" >"$state.fail"
   printf 'Tests failed. Fix them before finishing:\n%s\n' "$(tail -n 30 <<<"$out")" >&2
   exit 2
