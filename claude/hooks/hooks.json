@@ -27,24 +27,6 @@
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/py.sh\" guard_private_terms.py"
           }
         ]
-      },
-      {
-        "matcher": "Skill|Agent",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/py.sh\" guard_egm.py"
-          }
-        ]
-      },
-      {
-        "matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Glob|WebFetch",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/py.sh\" guard_loop.py"
-          }
-        ]
       }
     ],
     "SessionStart": [
@@ -60,7 +42,8 @@
           },
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/py.sh\" --advisory graphify_hint.sh"
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/py.sh\" --advisory _deny_log.py weekly",
+            "timeout": 10
           }
         ]
       }
@@ -72,24 +55,6 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/py.sh\" --advisory after_python_edit.sh"
-          }
-        ]
-      },
-      {
-        "matcher": "Edit|Write|MultiEdit|Skill",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/py.sh\" --advisory churn_watch.py"
-          }
-        ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/py.sh\" --advisory loop_hook.py record"
           }
         ]
       }
@@ -109,24 +74,6 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/py.sh\" --advisory notify.sh"
-          },
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/py.sh\" --advisory loop_hook.py stop"
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/py.sh\" --advisory coach_prompt.py"
-          },
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/py.sh\" --advisory loop_hook.py prompt"
           }
         ]
       }

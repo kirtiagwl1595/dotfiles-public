@@ -13,9 +13,13 @@ heredocs, `$(...)` and `bash -c` aware) and matches every part on its own.
   a step: `glab auth status | head -8` is one command.
 - A curl or wget stage piped into a shell, or `bash <(curl x)`: deny, in and outside the
   sandbox.
-- curl or wget in the text with a code runner word in a compound command, or on several
-  lines: ask. A coarse check; the sandbox and network allowlist are the real control.
-- A command it cannot parse: ask.
+- curl or wget in the text with a code runner word in a compound command: ask. A coarse
+  check; the sandbox and network allowlist are the real control.
+- A forced branch delete and a git command that skips the Git hooks: ask, in each spelling
+  that git accepts. A settings rule matches text, so it misses some and hits searches.
+- A command it cannot parse: deny, because the other guards cannot read it either; Claude
+  writes it in a simpler form. From the PowerShell tool: ask, as the parser knows only
+  POSIX quoting and valid PowerShell can fail it.
 """
 
 import fnmatch
@@ -24,7 +28,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 from collections import namedtuple
 from pathlib import Path
 
@@ -92,6 +95,12 @@ FILTERS = {
     ),
     "awk": ("", "F", {1}, lambda _w, ops: not AWK_UNSAFE.search(ops[0])),
 }
+# git commands that run hooks and take --no-verify; the short commit flags with a value
+HOOK_RUNNERS = {"commit", "merge", "push", "pull", "rebase", "am"}
+COMMIT_VALUED = "mFCct"
+# Tools that start another program by name, and the programs with ask rules they can start
+STARTERS = {"uv", "uvx", "pipx"}
+HUB_CLIS = {"hf", "huggingface-cli"}
 # Coarse words, on raw text. Edges keep `curl.sh` and `x/python/y` from matching
 FETCH_WORD = re.compile(
     r"(?<![\w.-])(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)(?![\w./-])",
@@ -205,12 +214,12 @@ def may_run_download(cmd, parts):
     in more than one command, or `<(` or `=(` outside quotes. It sees text, not data flow, so it asks; it does not deny."""
     if not FETCH_WORD.search(cmd):
         return False
-    if "\n" in cmd.strip():
-        return True
     if PROCESS_SUBST.search(QUOTED.sub("", cmd)):
         return True
-    several = max(len(parts), len(words_of(cmd))) > 1
-    return bool(RUNNER_WORD.search(cmd)) and several
+    words = words_of(cmd)
+    # `. file` runs a file too, and a lone dot is no word to search the text for
+    runner = RUNNER_WORD.search(cmd) or any(w[0] == "." for w in words)
+    return bool(runner) and max(len(parts), len(words)) > 1
 
 
 def settings_files(cwd):
@@ -316,7 +325,8 @@ def reads_stdin(norm):
 
 def _switch(word):
     """`/c`, `-Command` → `c`, `command`: cmd and PowerShell take both `/` and `-`."""
-    return word[1:].lower() if word[:1] in "-/" and len(word) > 1 else None
+    # Git Bash writes `cmd //c`: a single slash would be turned into a path
+    return word.lstrip("-/").lower() if word[:1] in "-/" and len(word) > 1 else None
 
 
 def carried(norm):
@@ -409,36 +419,54 @@ def hidden(norm):
     )
 
 
-# Kept for guard_loop.py, which imports it; guard_compound itself does not call it.
-def trusted_forge(raw, norm, cwd):
-    """False when a part runs a forge.sh that is not ours: the allow rules match by name.
-    Ours is the forge.sh of this plugin, and the one of the clone this plugin comes from."""
-    args = [w for w in norm[1:] if not w.startswith("-")]
-    if norm[0] == "forge.sh":
-        word = next(w for w in raw if os.path.basename(w) == "forge.sh")
-        word = (shutil.which(word) or "") if word == "forge.sh" else word
-    elif norm[0] in SHELLS and "-c" not in norm and args:
-        word = args[0]
-        if os.path.basename(word) != "forge.sh":
-            return True
-    else:
+def skips_hooks(raw, norm):
+    """True for a git command that does not run the Git hooks: --no-verify, its short form
+    -n (commit and am), or `git -c core.hooksPath=...`."""
+    if any(
+        raw[i] == "-c" and raw[i + 1].lower().startswith("core.hookspath=")
+        for i in range(len(raw) - 1)
+    ):
         return True
-    root = str(Path(__file__).resolve().parents[1])
-    for var in ("${CLAUDE_PLUGIN_ROOT}", "$CLAUDE_PLUGIN_ROOT"):
-        word = word.replace(var, root)
-    path = os.path.realpath(
-        os.path.join(cwd, os.path.expanduser(os.path.expandvars(word)))
+    if norm[:1] != ["git"] or len(norm) < 2 or norm[1] not in HOOK_RUNNERS:
+        return False
+    valued = COMMIT_VALUED if norm[1] == "commit" else ""
+    short, long = git_flags(norm[2:], valued)
+    return ("n" in short and norm[1] in ("commit", "am")) or has_long(
+        long, "--no-verify", 7
     )
-    trusted = {os.path.realpath(os.path.join(root, "forge.sh"))}
-    return bool(word) and os.path.isfile(path) and path in trusted
 
 
-def skips_hooks(words):
-    """True for `git -c core.hooksPath=...`, which has the effect of --no-verify."""
-    return any(
-        words[i] == "-c" and words[i + 1].lower().startswith("core.hookspath=")
-        for i in range(len(words) - 1)
-    )
+def forced_delete(norm):
+    """True for a branch delete that git does not refuse for unmerged work."""
+    if norm[:2] != ["git", "branch"]:
+        return False
+    short, long = git_flags(norm[2:])
+    delete = "d" in short or has_long(long, "--delete", 3)
+    force = "f" in short or has_long(long, "--force", 6)
+    return "D" in short or (delete and force)
+
+
+def git_flags(words, valued=""):
+    """(short flag letters, long flags) of a git command, without option values: in
+    `commit -mn` the n is the message. `valued`: the short flags that take a value."""
+    short, long, i = set(), [], 0
+    while i < len(words) and words[i] != "--":
+        w = words[i]
+        i += 1
+        if w.startswith("--"):
+            long.append(w)
+        elif w.startswith("-"):
+            for at, letter in enumerate(w[1:], 2):
+                short.add(letter)
+                if letter in valued:
+                    i += at == len(w)  # nothing attached: the value is the next word
+                    break
+    return short, long
+
+
+def has_long(flags, name, least):
+    """True when a flag is `name` or a short form of it that git accepts (`--del`)."""
+    return any(len(f) >= least and name.startswith(f) for f in flags)
 
 
 # What every check sees. texts: (raw text, normalized text, normalized words) per part
@@ -505,7 +533,7 @@ def coarse_download(c):
 
 
 def part_warnings(raw, norm):
-    if skips_hooks(raw):
+    if skips_hooks(raw, norm):
         yield "This command turns off git hooks."
     if encoded(norm):
         yield "PowerShell -EncodedCommand hides the command."
@@ -516,8 +544,27 @@ def untrusted_part(c):
     return why and f"{why} Ask first."
 
 
+def forced_branch_delete(c):
+    t = next((t for _, t, norm in c.texts if forced_delete(norm)), None)
+    return t and f"`{t}` can drop commits that are not merged. Ask first."
+
+
+def started_hub_cli(norm):
+    """`hf upload x` for `uvx hf upload x`: a rule can match the start of the text."""
+    if norm[0] not in STARTERS:
+        return None
+    for i, word in enumerate(norm):
+        name = program(word.split("@")[0])  # uvx hf@latest
+        if name in HUB_CLIS:
+            return " ".join([name, *norm[i + 1 :]])
+    return None
+
+
 def asked_part(c):
-    seg = first_rule_hit(c, "ask")
+    started = (started_hub_cli(norm) for _, _, norm in c.texts)
+    seg = first_rule_hit(c, "ask") or next(
+        (t for t in started if t and in_rules(c.rules["ask"], t, t)), None
+    )
     return seg and f"This command holds `{seg}`, which needs permission. Ask first."
 
 
@@ -530,30 +577,35 @@ CHECKS = (
     ("deny", chain_outside),
     ("ask", coarse_download),
     ("ask", untrusted_part),
+    ("ask", forced_branch_delete),
     ("ask", asked_part),
 )
 
 
-def decide(tool_input, rules, cwd="."):
+def decide(tool_input, rules, cwd=".", tool="Bash"):
+    """(kind, reason, check name) of the first check that hits, else None."""
     cmd = windows_paths(tool_input.get("command", ""))
     try:
         sources = []
         parts = parts_of(cmd, texts=sources)
         download = any(runs_download(text) for text in sources)
     except ValueError:
-        return "ask", "Cannot split this command safely. Ask first."
+        if tool == "PowerShell":
+            return "ask", "Cannot split this command safely. Ask first.", "unparsable"
+        why = "Cannot split this command safely. Write it in a simpler form."
+        return "deny", why, "unparsable"
     texts = [(" ".join(raw), " ".join(norm), norm) for raw, norm in parts]
     off = bool(tool_input.get("dangerouslyDisableSandbox"))
     c = Command(cmd, off, parts, texts, download, rules, cwd)
     return next(
-        ((kind, why) for kind, test in CHECKS if (why := test(c))), (None, None)
+        ((kind, why, test.__name__) for kind, test in CHECKS if (why := test(c))), None
     )
 
 
 def check(data):
     cwd = data.get("cwd") or os.getcwd()
-    decision, reason = decide(data.get("tool_input", {}), load_rules(cwd), cwd)
-    return (decision, reason) if decision else None
+    tool = data.get("tool_name", "")
+    return decide(data.get("tool_input", {}), load_rules(cwd), cwd, tool)
 
 
 if __name__ == "__main__":

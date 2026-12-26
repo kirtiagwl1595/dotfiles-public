@@ -142,14 +142,40 @@ def test_gate_skips_changes_made_before_the_session(project, tmp_path_factory):
     assert run(GATE, payload, env)[0] == 2  # changed in this session: tests run
 
 
-@pytest.mark.skip(reason="needs loop engine (agent B)")
-def test_gate_skips_while_a_loop_of_this_session_runs():
-    """Ported with the loop engine: the gate steps aside for a running loop."""
+def test_gate_is_silent_in_an_eval_run(project):
+    (project / "tests" / "test_bad.py").write_text(
+        "def test_bad():\n    assert False\n", encoding="utf-8"
+    )
+    payload = {"cwd": str(project)}
+    assert run(GATE, payload, {**env_for(), "EVAL_RUN": "1"}) == (0, "", "")
+    assert run(GATE, payload, {**env_for(), "EVAL_RUN": ""})[0] == 2
 
 
-@pytest.mark.skip(reason="needs loop engine (agent B)")
-def test_gate_runs_when_the_loop_check_crashes():
-    """Ported with the loop engine: a crash in the loop check means the gate runs as before."""
+@pytest.mark.parametrize("has_pytest", [True, False])
+def test_gate_prefers_the_repos_own_venv(project, tmp_path_factory, has_pytest):
+    """A stub python in .venv, where this OS puts it, logs the calls it gets."""
+    log = tmp_path_factory.mktemp("venv-log") / "calls"
+    name = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    stub = project / ".venv" / name
+    stub.parent.mkdir(parents=True)
+    probe = "exit 0" if has_pytest else 'case "$1" in -c) exit 1;; esac; exit 0'
+    stub.write_bytes(f'#!/bin/sh\necho "$@" >>"{log.as_posix()}"\n{probe}\n'.encode())
+    stub.chmod(0o755)
+    # A failing test: the real runner blocks, the stub passes
+    (project / "tests" / "test_bad.py").write_text(
+        "def test_bad():\n    assert False\n", encoding="utf-8"
+    )
+    code = run(GATE, {"cwd": str(project)})[0]
+    ran_venv = "-m pytest -q -x" in log.read_text(encoding="utf-8")
+    assert (code, ran_venv) == ((0, True) if has_pytest else (2, False))
+
+
+@pytest.mark.parametrize("flag, shown", [("1", False), ("", True)])
+def test_notify_is_silent_in_an_eval_run(flag, shown):
+    env = {**env_for(), "EVAL_RUN": flag, "NOTIFY_DRY_RUN": "1"}
+    payload = {"hook_event_name": "Notification", "message": "hello", "cwd": "/x/p"}
+    code, out, _ = run([BASH, str(HOOKS / "notify.sh")], payload, env)
+    assert (code, "hello" in out) == (0, shown)
 
 
 # ── after_python_edit ───────────────────────────────────────────────────────

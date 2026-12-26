@@ -18,6 +18,13 @@ IDENTITY = {
 }
 
 
+def git(repo, *args):
+    """git in a test repo; its stdout."""
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
 def env_for(home=None, **extra):
     """The full environment (Windows needs SYSTEMROOT), with HOME and USERPROFILE moved if asked."""
     # The guards read these; a developer's own values must not change a test result

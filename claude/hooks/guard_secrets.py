@@ -285,11 +285,17 @@ def reaches_private(word, cwd):
     )
 
 
-def private_word(word, cwd):
-    """True for a shell word that names, matches or expands to a private file, in any
-    of its brace alternatives (`cat .en{v,}` reads .env)."""
+def word_check(word, cwd):
+    """The check that fires for a shell word that names, matches or expands to a private
+    file, in any of its brace alternatives (`cat .en{v,}` reads .env), or None."""
     alts = alternatives(word)
-    return alts is None or any(env_word(a) or reaches_private(a, cwd) for a in alts)
+    if alts is None:
+        return "brace_limit"
+    if any(env_word(a) for a in alts):
+        return "env_name"
+    if any(reaches_private(a, cwd) for a in alts):
+        return "private_path"
+    return None
 
 
 def written(text):
@@ -301,23 +307,29 @@ def written(text):
             yield m.group(1) or m.group(3)
 
 
-def shell_private(cmd, cwd):
+def shell_check(cmd, cwd):
+    """The check that fires for a shell command, or None."""
+    if any(re.search(pat, norm(cmd)) for pat in SECRET_COMMANDS):
+        return "secret_command"
     text = os.path.expandvars(unify(cmd))  # $HOME, ${HOME}, %USERPROFILE%
-    return (
-        any(re.search(pat, norm(cmd)) for pat in SECRET_COMMANDS)
-        or any(private_word(w, cwd) for w in text.split())
-        or any(
-            private_path(glob.escape(s), cwd, writing=True)
-            for w in written(text)
-            for s in path_starts(w)
-        )
-    )
+    name = next(filter(None, (word_check(w, cwd) for w in text.split())), None)
+    if name:
+        return name
+    if any(
+        private_path(glob.escape(s), cwd, writing=True)
+        for w in written(text)
+        for s in path_starts(w)
+    ):
+        return "write_target"
+    return None
 
 
 def check(data):
+    """Block a private file or secret. The third field names the check for the deny log:
+    always a fixed name from this file, never text from the call."""
     tool, inp = data.get("tool_name", ""), data.get("tool_input", {})
     cwd = unify(data.get("cwd") or os.getcwd()).rstrip("/") or "/"
-    hit = None
+    hit = name = None
     if tool in SHELL_TOOLS:
         cmd = inp.get("command")
         if not isinstance(cmd, str) or not cmd.strip():
@@ -325,8 +337,10 @@ def check(data):
             return (
                 "block",
                 "Blocked: the guard found no command text in this shell call.",
+                "no_command",
             )
-        hit = cmd if shell_private(cmd, cwd) else None
+        name = shell_check(cmd, cwd)
+        hit = cmd if name else None
     else:
         # A file tool names a path, so all of it counts: a relative path is made
         # absolute first, and a root above the folder it runs in is not skipped
@@ -340,6 +354,9 @@ def check(data):
             ),
             None,
         )
+        if hit:
+            in_private_root = root_path(glob.escape(absolute(hit, cwd)), cwd, writing)
+            name = "private_path" if in_private_root else "env_name"
         # The Glob pattern and the Grep glob name files from `path`, as the tools do.
         # A Grep with no glob searches everything under `path`, and a glob with no
         # slash matches at any depth, as in ripgrep: `*.md` is `**/*.md`.
@@ -350,14 +367,21 @@ def check(data):
         found = (
             absolute(g if "/" in unify(g) else f"**/{g}", base) for g in globs if g
         )
-        hit = next((g for g in found if private_glob(g, cwd)), hit)
+        pattern = next((g for g in found if private_glob(g, cwd)), None)
+        if pattern:
+            hit, name = pattern, "glob_pattern"
     if hit:
         why = (
             f"Blocked: '{hit}' touches a private file or secret (SSH keys, cloud and git "
             "credentials, keychains, .env, ~/Documents). "
             "Ask the user to share only the part you need, for example the variable names."
         )
-        return "block", why
+        if tool in SHELL_TOOLS:
+            why += (
+                " If the command opens no such file and only has the name in its text, "
+                "put that text in a file with the Write tool: there the guard checks only the path."
+            )
+        return "block", why, name
     return None
 
 

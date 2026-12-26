@@ -6,9 +6,6 @@ import subprocess
 
 import pytest
 
-# Fixtures for the loop tests; importing the module also puts claude/ and claude/hooks on sys.path
-from loop_fixtures import loop_env, machine_free_git  # noqa: F401
-
 
 def _forget_the_callers_repo():
     """A git hook (pre-push) exports GIT_DIR, GIT_INDEX_FILE and more.
@@ -33,8 +30,13 @@ _forget_the_callers_repo()
 
 
 @pytest.fixture(autouse=True)
-def unsigned_commits(monkeypatch):
-    # Throwaway test repos must not need the user's signing key (the sandbox hides ~/.ssh)
-    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
-    monkeypatch.setenv("GIT_CONFIG_KEY_0", "commit.gpgsign")
-    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "false")
+def machine_free_git(monkeypatch):
+    """Throwaway test repos must not take settings from the developer's own git config:
+    no signing key (a sandbox can hide it), and no global ignore file, which can ignore the
+    very files a test commits. os.devnull is "nul" on Windows, which git reads; an empty
+    value would not survive in a Windows environment."""
+    pairs = [("commit.gpgsign", "false"), ("core.excludesFile", os.devnull)]
+    monkeypatch.setenv("GIT_CONFIG_COUNT", str(len(pairs)))
+    for i, (key, value) in enumerate(pairs):
+        monkeypatch.setenv(f"GIT_CONFIG_KEY_{i}", key)
+        monkeypatch.setenv(f"GIT_CONFIG_VALUE_{i}", value)

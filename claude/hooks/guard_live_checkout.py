@@ -62,7 +62,7 @@ def check(data):
     try:
         writes = git_writes(tool_input.get("command", ""), cwd, TREE_WRITES)
     except ValueError:
-        return None  # guard_compound asks for a command it cannot split
+        return None  # guard_compound judges a command it cannot split
     for repo, verb, _ in writes:
         if where := live_of(repo, live):
             return "deny", WHY.format(verb=verb, live=where)

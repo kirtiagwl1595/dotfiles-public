@@ -6,13 +6,13 @@ Opt out per repo:  git config claude.allowMain true
 
 import os
 import re
-import subprocess
 
+import _git
 from _common import run_guard
 from guard_compound import git_options, normalize, parts_of, program
 
 WRITES = ("commit", "push", "merge", "rebase", "cherry-pick", "am", "revert")
-# These change the files of a checkout: guard_live_checkout and guard_loop share them
+# These change the files of a checkout: guard_live_checkout uses them
 TREE_WRITES = (
     *("merge", "rebase", "cherry-pick", "am", "revert", "pull", "apply"),
     *("reset", "checkout", "switch", "stash", "clean", "restore"),
@@ -30,9 +30,7 @@ READ_ONLY = re.compile(
 
 
 def git(repo, *args):
-    p = subprocess.run(
-        ["git", "-C", repo, *args], check=False, capture_output=True, text=True
-    )
+    p = _git.git(repo, *args)
     return p.stdout.strip() if p.returncode == 0 else ""
 
 
@@ -53,7 +51,7 @@ def shell_path(word):
 def git_writes(cmd, cwd, verbs=WRITES):
     """(repo, verb, args) for each git subcommand in `verbs`, following cd and git -C.
 
-    guard_loop passes more verbs (reset, switch...); here they would block `git switch -c`
+    guard_live_checkout passes more verbs (reset, switch...); here they would block `git switch -c`
     on main, which is the documented way to start a branch."""
     if READ_ONLY.fullmatch(cmd):
         return []
@@ -105,7 +103,7 @@ def check(data):
     try:
         writes = git_writes(cmd, data.get("cwd") or os.getcwd())
     except ValueError:
-        return None  # guard_compound asks for a command it cannot split
+        return None  # guard_compound judges a command it cannot split
     branches = {}
     for repo, kind, args in writes:
         if repo not in branches:

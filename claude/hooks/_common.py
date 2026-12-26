@@ -1,9 +1,11 @@
 """Shared parts of the PreToolUse guards: read the payload, give a decision, fail closed.
 
-A guard's check(data) returns None (no opinion) or a (kind, text) result:
+A guard's check(data) returns None (no opinion) or a (kind, text[, name]) result:
   ("block", message)    exit 2; the message goes to Claude
   ("deny" | "ask", why) a permissionDecision
   ("context", text)     additionalContext for Claude, no decision
+The optional name is a short check name such as "asked_part". It goes to the deny log
+only, never to the output, so that the user can see which check causes prompts.
 """
 
 import json
@@ -58,7 +60,7 @@ def norm_path(path):
 def emit(result):
     if not result:
         return
-    kind, text = result
+    kind, text = result[:2]
     if kind == "block":
         print(text, file=sys.stderr)
         sys.exit(2)
@@ -78,6 +80,19 @@ def first(results):
     return min(found, key=lambda r: order.index(r[0]), default=None)
 
 
+def log_decision(result, guard, data):
+    """One deny-log line for a block, deny or ask. A failed write never changes the decision."""
+    if not result or result[0] == "context":
+        return
+    try:
+        import _deny_log  # lazy: a call with no decision does not pay for it
+
+        name = result[2] if len(result) > 2 else None
+        _deny_log.write(result[0], guard, data, name)
+    except Exception:  # noqa: BLE001, S110 - the log is a metric; the decision must still go out
+        pass
+
+
 def run_guard(*checks):
     """Run checks on the stdin payload in one process and emit the strongest result."""
     try:
@@ -85,7 +100,9 @@ def run_guard(*checks):
         data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
         if not isinstance(data, dict):
             raise TypeError("payload is not an object")
-        result = first(check(data) for check in checks)
+        found = [(check(data), check.__module__) for check in checks]
+        result = first(r for r, _ in found)
+        guard = next((g for r, g in found if r is result), None)
     except BAD_INPUT:
         result = ("block", "Blocked: the guard could not read the tool input.")
     except Exception:  # noqa: BLE001 - a crash exits 1, and exit 1 lets the tool call through
@@ -93,4 +110,6 @@ def run_guard(*checks):
             "deny",
             "The guard failed on this call. Report it; do not work around it.",
         )
+    else:
+        log_decision(result, guard, data)
     emit(result)

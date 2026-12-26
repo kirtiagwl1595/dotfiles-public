@@ -32,7 +32,7 @@ def check(data):
     try:
         parts = parts_of(data.get("tool_input", {}).get("command", ""))
     except ValueError:
-        return None  # guard_compound asks for a command it cannot split
+        return None  # guard_compound judges a command it cannot split
     if any(pip_install(norm) for _, norm in parts):
         return "block", MESSAGE
     return None

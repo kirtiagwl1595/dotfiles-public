@@ -358,8 +358,3 @@ def test_a_windows_cwd_with_backslashes_still_finds_a_live_checkout(tmp_path):
     cwd = str(repo).replace("/", "\\") if os.name == "nt" else str(repo)
     payload = powershell("GIT.EXE switch main", cwd=cwd)
     assert decision("guard_live_checkout.py", payload, home=tmp_path) == "deny"
-
-
-def test_guard_egm_ignores_powershell_and_file_tools():
-    for payload in (powershell("Get-ChildItem"), file_tool("Read", r"C:\repo\a.py")):
-        assert quiet("guard_egm.py", payload)

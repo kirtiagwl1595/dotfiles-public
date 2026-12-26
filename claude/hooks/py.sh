@@ -3,7 +3,7 @@
 #   bash py.sh guard_bash.py   (Claude Code sends the tool call as JSON on stdin)
 #   bash py.sh ../repo_setup.py plan "$PWD"   (a skill script; its arguments follow)
 #   bash py.sh notify.sh   (a shell hook: started with bash, its arguments follow)
-#   bash py.sh --advisory coach_prompt.py   (a hook that only advises: see below)
+#   bash py.sh --advisory _deny_log.py weekly   (a hook that only advises: see below)
 #
 # Fail closed: a hook that exits with any code but 2 lets the tool call through. So no
 # working Python means exit 2. On Windows, `python3` is often the Microsoft Store stub

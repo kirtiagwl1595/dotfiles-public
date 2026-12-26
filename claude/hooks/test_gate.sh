@@ -8,6 +8,9 @@
 # No set -e: a hook must exit 0 or 2, never 1.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/_py.sh"
+# A skill eval runs the plugin in a child session; its gates must not grade the skill.
+# `claude plugin eval` passes on only EVAL_* variables.
+[[ -n ${EVAL_RUN:-} ]] && exit 0
 [[ -f ${CLAUDE_TEST_GATE:-$HOME/.config/claude/test-gate} ]] || exit 0
 input=$(cat)
 IFS=$'\x1f' read -r cwd sid active < <(pyrun -c '
@@ -15,11 +18,9 @@ import json, sys
 d = json.loads(sys.argv[1])
 print("\x1f".join(str(d.get(k) or "") for k in ("cwd", "session_id", "stop_hook_active")))
 ' "$input") || exit 0
-# A running loop of this session judges its own Stop.
-# Any other exit, a crash included, means the gate runs as before.
-pyrun -B "$(dirname "${BASH_SOURCE[0]}")/_loop.py" running "$cwd" "$sid" 2>/dev/null && exit 0
 
 cd "$cwd" 2>/dev/null || exit 0
+safe_git "$PWD"
 root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 # Other people's repos (read-only clones): their conftest would run outside the sandbox
 # The list splits on ":" (or ";"), but a Windows drive "C:" keeps its colon
@@ -39,7 +40,7 @@ state=${sid:+${TMPDIR:-/tmp}/claude-tests-$sid}
 
 fingerprint() { # the .py changes against HEAD, plus untracked .py contents
   {
-    git diff HEAD --binary -- '*.py'
+    git diff --no-ext-diff --ignore-submodules=dirty HEAD --binary -- '*.py'
     git ls-files -o --exclude-standard -- '*.py' | tee /dev/stderr | git hash-object --stdin-paths
   } 2>&1 | sha | cut -d' ' -f1
 }
@@ -54,12 +55,24 @@ fi
 if [[ $active == True ]]; then
   [[ -n $state && -f $state.fail && "$(cat "$state.fail")" != "$now" ]] || exit 0
 fi
-[[ -n "$(git status --porcelain -- '*.py' 2>/dev/null)" ]] || exit 0
+[[ -n "$(git status --porcelain --ignore-submodules=dirty -- '*.py' 2>/dev/null)" ]] || exit 0
 [[ -n $state && -f $state && "$(cat "$state")" == "$now" ]] && exit 0
 
-UV=$(command -v uv || echo "$HOME/.local/bin/uv")
-[[ -x $UV ]] || exit 0
-if ! out=$("$UV" run --quiet --with pytest pytest -q -x 2>&1); then
+# A repo's own .venv wins: its packages may be listed only in requirements.txt, which
+# `uv run` ignores, and `uv run` writes a uv.lock into a repo that is not a uv project.
+cmd=()
+for venv_py in .venv/bin/python .venv/Scripts/python.exe; do
+  if [[ -x $venv_py ]] && "$venv_py" -c 'import pytest' 2>/dev/null; then
+    cmd=("$venv_py" -m pytest -q -x)
+    break
+  fi
+done
+if ((${#cmd[@]} == 0)); then
+  UV=$(command -v uv || echo "$HOME/.local/bin/uv")
+  [[ -x $UV ]] || exit 0
+  cmd=("$UV" run --quiet --with pytest pytest -q -x)
+fi
+if ! out=$("${cmd[@]}" 2>&1); then
   [[ -n $state ]] && echo "$now" >"$state.fail"
   printf 'Tests failed. Fix them before finishing:\n%s\n' "$(tail -n 30 <<<"$out")" >&2
   exit 2
