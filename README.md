@@ -12,9 +12,11 @@ This repo adds:
 - **Safe settings**: in default mode, Claude asks before every command outside the sandbox. Bypass mode is off. Auto mode is available with shift+tab; each session starts in default mode.
 - **Token rules**: short answers in a plain writing style (ASD-STE100), and rules that cut token use.
 - **Git defaults**: `main` as the first branch, rebase on pull, prune on fetch, a global ignore file for secrets.
-- **Skills** in the same plugin: `setup-repo`, `token-report`, `staff-engineer`, `step-back` and more. See "Skills".
-- **Loop engineering**: an improvement loop in an isolated git worktree, judged by hooks. See "Loop engineering".
-- **Optional plugins**: `writing-skills`, `anthropic-skills` (docx, pdf, pptx, xlsx, skill-creator) and 3 picked third-party skills. See "Optional plugins".
+- **Skills** in the same plugin: `setup-repo`, `new-project`, `staff-engineer`, `token-report`, `rdf-check`. See "Skills".
+- **A second opinion**: a read-only agent that reviews a plan or a risky decision.
+- **One rules file for every AI tool**: new projects keep their rules in `AGENTS.md`.
+- **A deny log**: one local line for each block or prompt of a guard, with a weekly report.
+- **Optional plugins**: `writing-skills`, `anthropic-skills` (docx, pdf, pptx, xlsx, skill-creator) and 2 picked third-party skills. See "Optional plugins".
 - **Machine setup** (each step asks): packages from one list for `brew`, `apt` and `winget`, shell config (zsh, or a PowerShell profile on Windows), git `delta`, a status line. See "Packages and shell".
 
 What changed in each version: [CHANGELOG.md](CHANGELOG.md). The full user guide: [GUIDE.md](GUIDE.md) (HTML: `docs/build.sh` writes `docs/guide.html`). Setup notes and sandbox gotchas: [docs/SETUP.md](docs/SETUP.md). Design decisions: [docs/decisions.md](docs/decisions.md).
@@ -71,9 +73,10 @@ The install adds to your setup. It never removes your own values. It asks before
 | File | Change |
 |---|---|
 | `~/.claude/CLAUDE.md` | Two import lines at the top: `claude/CLAUDE.md` (shared rules) and `claude/CLAUDE.style.md` (writing style). Your own text stays below. |
+| `~/.claude/rules/` | A link (a copy on Windows) to each file in `claude/rules/`. A missing file is added with no question. It asks before it replaces a file of yours, and saves it as `.bak`. On Windows, after a `git pull` changes a rule, it asks to replace the copy. |
 | `~/.claude/settings.json` | Adds `claude/settings.base.json`; on macOS and Linux also `claude/settings.sandbox.json`. Your values win, except where you answer `y`. Removes `permissions.disableAutoMode` from an older install only when you answer `y`. |
 | `~/.gitconfig` | An `[include]` of `git/config.shared` at the top, so your own values win. Sets `core.excludesFile` only when you have none. Never sets your name, email, signing key or credential helper. |
-| Claude Code plugins | `claude plugin marketplace add <clone>/claude`, then `claude plugin install safe-lean@dotfiles-public`. When the cached plugin copy is older than `claude/.claude-plugin/plugin.json` (after a `git pull`), it asks, then runs `claude plugin update safe-lean@dotfiles-public`. |
+| Claude Code plugins | `claude plugin marketplace add <clone>/claude`, then `claude plugin install safe-lean@dotfiles-public`. When the cached plugin copy is older than `claude/.claude-plugin/plugin.json` (after a `git pull`), it asks, then runs `claude plugin update safe-lean@dotfiles-public`. When the retired `addy-picks` plugin is still installed, it asks before `claude plugin uninstall`. It touches no other plugin. |
 | PATH (only on `y`) | A tool that is installed but not on PATH (for example `~/.local/bin/claude`): macOS and Linux get a `# >>> dotfiles-public PATH >>>` block in `~/.zshrc`, `~/.bash_profile` (bash on macOS), `~/.bashrc` (bash on Linux) or `~/.profile`. Windows gets the folder in the user PATH (registry, not `setx`). |
 | Tools (only on `y`) | A missing tool is installed with the first that it finds: `winget`, `brew`, `apt-get` (with `sudo`). Claude Code without `winget` or `brew`: the installer from the Claude Code setup page. git on macOS without `brew`: `xcode-select --install`. `--skip-tools` only reports. |
 | Packages (only on `y`) | A profile menu, then one question for each package group. See "Packages and shell". |
@@ -102,12 +105,12 @@ All guards run on every OS. They match paths in any case, with `\` or `/`, and w
 | Guard | Blocks |
 |---|---|
 | `guard_secrets` | A shell call with no command text. Reads and writes of SSH keys (the guard lets a shell read `.pub`, `known_hosts` and `config`; the Read tool still cannot, because the deny rule `Read(~/.ssh/**)` covers the whole folder), `.aws`, `.azure`, `.kube`, `.gnupg`, `.config/gh`, `.git-credentials`, `.netrc`, `.npmrc`, `.pypirc`, `.docker/config.json`, `.env` files (`.env.example` is fine), `~/Documents`, the macOS Keychain, Linux keyrings, the Windows credential folders (`AppData\...\Microsoft\Credentials`, `Protect`, `Vault`, `GitHub CLI`), and the commands `security find-generic-password -w`, `cmdkey`, `vaultcmd`, `Get-StoredCredential`, `secret-tool lookup`. |
-| `guard_compound` | Checks each part of a chain (`a && b`, `$(...)`, `bash -c`, `cmd /c`, `powershell -Command`) against the ask and deny rules. Denies a download piped into a shell (`curl x \| sh`, `irm x \| iex`). Asks for `powershell -EncodedCommand`. Outside the sandbox, denies a chain of steps that are not all allowed. |
+| `guard_compound` | Checks each part of a chain (`a && b`, `$(...)`, `bash -c`, `cmd /c`, `powershell -Command`) against the ask and deny rules. Denies a download piped into a shell (`curl x \| sh`, `irm x \| iex`). Denies a command from the Bash tool that it cannot parse; asks for one from the PowerShell tool. Asks for `powershell -EncodedCommand`, for a forced branch delete and for a git command that skips the Git hooks, in each spelling that git accepts. Asks when `uv`, `uvx` or `pipx` starts `hf` or `huggingface-cli` with a command that an ask rule lists. Outside the sandbox, denies a chain of steps that are not all allowed. |
 | `guard_pip` | `pip install`, `python -m pip install`, `py -m pip install`. Use `uv add`. |
 | `guard_main_branch` | `git commit`, `push`, `merge`, `rebase` and other history writes on `main`. Opt out per repo: `git config claude.allowMain true`. |
 | `guard_private_terms` | Writing a term from your own list into lessons, Claude memory or a `dotfiles` repo. Your list: `~/.config/claude/private-terms.txt`, one term per line; it never goes in a repo. No file: the guard does nothing. |
 
-Every guard starts through `claude/hooks/py.sh`. When it finds no working Python 3.9+, it blocks the tool call (exit 2). A guard that crashes denies the call.
+Every guard starts through `claude/hooks/py.sh`. When it finds no working Python 3.9+, it blocks the tool call (exit 2). A guard that crashes denies the call. Each block, deny and ask adds one line to the local deny log, with no path and no command text (see [docs/SETUP.md](docs/SETUP.md), section 3).
 
 ### Hooks that only advise
 
@@ -115,12 +118,10 @@ These hooks start with `py.sh --advisory`: with no Python they do nothing, so th
 
 | Hook | What it does | On by default |
 |---|---|---|
-| `coach_prompt` | A one-line tip when a disabled plugin of this repo fits your prompt | yes |
-| `churn_watch` | Says when one file was edited many times (a sign of patch-on-patch code) | yes |
 | `after_python_edit` | Runs `ruff format` and `ruff check` on an edited `.py` file, when `ruff` is installed | yes |
-| `graphify_hint` | Points Claude to `graphify-out/` when a repo has a code graph | yes |
 | `notify` | A desktop note when Claude finishes or waits (macOS, Linux `notify-send`, Windows toast) | yes |
-| `test_gate` | Runs the repo's tests at Stop when `.py` files changed. It runs outside the sandbox. | no: create `~/.config/claude/test-gate` |
+| `_deny_log` | At session start, shows you the guard report of the last 7 days, at most once in 7 days | yes |
+| `test_gate` | Runs the repo's tests at Stop when `.py` files changed, with the repo's `.venv` when that has pytest. It runs outside the sandbox. | no: create `~/.config/claude/test-gate` |
 | `lesson_gate` | Asks for a lesson file in `.claude/lessons/` after real work | no: create `~/.config/claude/lesson-gate` |
 | `guard_live_checkout` | Blocks edits in a clone you name as "live" | no: list it in `~/.config/claude/live-checkout.txt` |
 
@@ -130,14 +131,13 @@ The plugin brings these skills. In Claude Code, type the name with a `/`, or ask
 
 | Skill | What it does |
 |---|---|
-| `/setup-repo` | Makes the current repo Claude-forward: a managed `.gitignore` block, `.claude/settings.json` (no Bash allow rules on Windows), a quiet pytest block, a project `CLAUDE.md`. It commits on `chore/claude-forward` and asks before push and PR. A team repo (its `origin` is not under your user name) gets only local, ignored files. Helpers: `claude/repo_setup.py`, `claude/forge.sh` (picks `gh` or `glab` from `origin`). |
+| `/setup-repo` | Makes the current repo ready for Claude and other AI tools: a project `AGENTS.md`, a `CLAUDE.md` that imports it, a managed `.gitignore` block, `.claude/settings.json` (no Bash allow rules on Windows), a quiet pytest block. It commits on `chore/claude-forward` and asks before push and PR. A team repo (its `origin` is not under your user name) gets only local, ignored files. Helpers: `claude/repo_setup.py`, `claude/scaffold.py`, `claude/forge.sh` (picks `gh` or `glab` from `origin`). |
 | `/token-report` | Your Claude Code token use and cost. |
 | `/staff-engineer` | A design-first workflow for a feature or a multi-file change: options, risks, tests, then code. |
-| `/step-back` | Stops patch-on-patch code: rewrites special cases into one general rule. |
-| `/slop-audit` | Audits an existing repo for dead code, drift and patch-on-patch code. |
-| `/new-project` | A new Python project with uv, tests, git and a private repo on GitHub or GitLab. |
+| `/new-project` | A new project: Python with uv (the default), or Rust when you ask for it. It adds the project files, tests and git, and asks before it creates a private repo on GitHub or GitLab. |
 | `/rdf-check` | Validates RDF files and runs SPARQL on them with Apache Jena. Install Jena: `scripts/install-jena.sh` (Windows: `scripts/install-jena.ps1`). |
-| `/loop-engineer`, `/loop-audit`, `/loop-approve` | The loop engine. See "Loop engineering". |
+
+The agent `second-opinion` is also in the plugin. It reads files and does not edit them. Claude starts it before you approve a plan and when a failure keeps coming back. To start it yourself, type "get a second opinion on this plan".
 
 `setup-repo` writes `.git/config` and `.claude/settings.json`, which the sandbox denies. Claude runs those single commands outside the sandbox, and each one asks you.
 
@@ -149,7 +149,6 @@ Install one with `claude plugin install <name>@dotfiles-public`. Each one adds i
 |---|---|---|
 | `writing-skills` | `ste-visual-first`, `technical-doc-standards`, `winston-presentations`, `fable-agent-patterns` | this repo |
 | `anthropic-skills` | `docx`, `pdf`, `pptx`, `xlsx`, `skill-creator`, by Anthropic, unmodified | Apache 2.0 |
-| `addy-picks` | `doubt-driven-development` | MIT |
 | `ecc-picks` | `eval-harness` | MIT |
 | `hf-picks` | `hf-cli` (Hugging Face) | Apache 2.0 |
 
@@ -161,16 +160,6 @@ Install one with `claude plugin install <name>@dotfiles-public`. Each one adds i
 /plugin install example-skills@anthropic-agent-skills
 ```
 
-## Loop engineering
-
-A loop improves one target (a script, a skill or a repo task) in its own git worktree. Hooks run the checks after each try, keep a gain, revert a loss, and stop at success, at the cap or when nothing improves. You approve the result.
-
-1. Type `/safe-lean:loop-engineer task "<goal>"` (or `script <path>`, `skill <name>`).
-2. Read the goal, checks and scope that Claude shows. Type `/safe-lean:loop-engineer confirm`.
-3. Read the bundle at the end. Accept it with `/safe-lean:loop-approve <slug>`.
-
-The loop engine needs the OS sandbox: macOS, Linux or WSL2. On native Windows its hooks do nothing. Design: [docs/loop-engineering.md](docs/loop-engineering.md).
-
 ## Packages and shell
 
 `packages/packages.json` is one list. Each package has a `brew`, an `apt` and a `winget` name, or a note when an OS has none.
@@ -179,7 +168,7 @@ The loop engine needs the OS sandbox: macOS, Linux or WSL2. On native Windows it
 |---|---|---|---|---|
 | `minimal` | essentials | 5 | 3 | 5 |
 | `developer` | + core-cli, shell, dev-checks, data-utils, fonts | 30 | 19 | 25 |
-| `full` | + utilities, apps | 44 | 25 | 34 |
+| `full` | + utilities, rust, apps | 46 | 25 | 35 |
 | `work` | `developer` + work-extras | 31 | 19 | 26 |
 
 1. Run `./install.sh --only packages` (Windows: `.\install.cmd --only packages`).
@@ -223,15 +212,16 @@ Do these checks in Claude Code after the restart.
 
 1. `claude plugin uninstall safe-lean@dotfiles-public`
 2. Put each `.bak` copy back: `~/.claude/CLAUDE.md.bak`, `~/.claude/settings.json.bak`, `~/.gitconfig.bak`. Without a `.bak` copy, the file did not exist before: delete it.
-3. If the install set it: `git config --global --unset core.excludesFile`.
-4. PATH: delete the `dotfiles-public PATH` block from your shell file (the `.bak` copy has the old file). Windows: Settings > System > About > Advanced system settings > Environment Variables, then remove the folder from the user `Path`.
-5. A tool or package that the install installed: remove it with the same package manager (`brew uninstall`, `winget uninstall`, `sudo apt-get remove`).
-6. Shell: delete the `dotfiles-public zsh` block from `~/.zshrc` and `~/.zprofile`. Other shell files: put the `.bak` copy back. Windows: delete the copied PowerShell profile (`$PROFILE`).
-7. Restart Claude Code.
+3. Delete the files that the install put in `~/.claude/rules/` (for example `rust.md`), or put each `.bak` copy back.
+4. If the install set it: `git config --global --unset core.excludesFile`.
+5. PATH: delete the `dotfiles-public PATH` block from your shell file (the `.bak` copy has the old file). Windows: Settings > System > About > Advanced system settings > Environment Variables, then remove the folder from the user `Path`.
+6. A tool or package that the install installed: remove it with the same package manager (`brew uninstall`, `winget uninstall`, `sudo apt-get remove`).
+7. Shell: delete the `dotfiles-public zsh` block from `~/.zshrc` and `~/.zprofile`. Other shell files: put the `.bak` copy back. Windows: delete the copied PowerShell profile (`$PROFILE`).
+8. Restart Claude Code.
 
 ## Development
 
-- Tests: `uv run --no-project --with pytest pytest -q tests`. They use a fake home folder; they never touch your real `~/.claude` or `~/.gitconfig`.
+- Tests: `uv run --no-project --with pytest --with pytest-xdist pytest -q -n auto --dist worksteal tests`. They use a fake home folder; they never touch your real `~/.claude` or `~/.gitconfig`.
 - Lint: `uvx ruff@0.17.2 check . && uvx ruff@0.17.2 format --check .`
 - CI runs both, and `install.py --check`, on Windows, Ubuntu and macOS for each push and PR.
 

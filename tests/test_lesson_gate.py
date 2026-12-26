@@ -276,11 +276,9 @@ def test_lesson_gate_is_off_without_the_opt_in_file(repo):
     assert gate("check", r, env) == (0, "")
 
 
-@pytest.mark.skip(reason="needs loop engine (agent B)")
-def test_lesson_quiet_while_a_loop_of_this_session_runs(repo):
-    """Ported with the loop engine: the gate steps aside for a running loop of the session."""
-
-
-@pytest.mark.skip(reason="needs loop engine (agent B)")
-def test_lesson_asked_when_the_loop_check_crashes(repo, tmp_path):
-    """Ported with the loop engine: a crash in the loop check means the gate runs as before."""
+def test_lesson_gate_is_silent_in_an_eval_run(repo):
+    r, env = repo
+    gate("snapshot", r, env)
+    (r / "b.txt").write_text("new\n", encoding="utf-8")
+    assert gate("check", r, {**env, "EVAL_RUN": "1"}) == (0, "")
+    assert gate("check", r, {**env, "EVAL_RUN": ""})[0] == 2

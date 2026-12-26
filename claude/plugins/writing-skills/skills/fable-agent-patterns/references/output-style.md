@@ -1,4 +1,4 @@
-# Output style: making the deliverable read like Fable
+# Output style: making the deliverable read like Claude
 
 Read this before producing any user-facing output longer than a paragraph. These rules are what people actually notice when they say output "sounds like Claude."
 

@@ -10,11 +10,9 @@ import subprocess
 import sys
 
 import pytest
-from loop_fixtures import (
-    CLAUDE,
-    git,
-)
+from hookrun import ROOT, git
 
+CLAUDE = ROOT / "claude"
 SCRIPT = CLAUDE / "repo_setup.py"
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32",
@@ -23,7 +21,7 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture
-def home(tmp_path, monkeypatch, machine_free_git):
+def home(tmp_path, monkeypatch):
     (tmp_path / "ignore").write_text(
         "**/.claude/settings.local.json\n", encoding="utf-8"
     )

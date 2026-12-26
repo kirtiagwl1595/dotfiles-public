@@ -170,12 +170,12 @@ def test_launcher_passes_the_arguments_after_the_script(tmp_path):
 
 
 # ── advisory hooks: no Python means do nothing, never block ─────────────────
-def launch_advisory(script, payload, path_dir):
-    env = env_for()
+def launch_advisory(path_dir, **extra):
+    env = env_for(**extra)
     env["PATH"] = str(path_dir)
     p = subprocess.run(
-        [bash_exe(), str(PY_SH), ADVISORY, script],
-        input=json.dumps(payload),
+        [bash_exe(), str(PY_SH), ADVISORY, "_deny_log.py", "weekly"],
+        input="{}",
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -186,22 +186,20 @@ def launch_advisory(script, payload, path_dir):
 
 
 def test_advisory_hook_with_no_python_exits_0_silently(tmp_path):
-    assert launch_advisory("coach_prompt.py", {"prompt": "x"}, stub_dir(tmp_path)) == (
-        0,
-        "",
-        "",
-    )
+    assert launch_advisory(stub_dir(tmp_path)) == (0, "", "")
 
 
 def test_advisory_hook_with_only_the_store_stub_exits_0_silently(tmp_path):
     stubs = stub_dir(tmp_path, python3="exit 9009", python="exit 9009", py="exit 9009")
-    assert launch_advisory("coach_prompt.py", {"prompt": "x"}, stubs) == (0, "", "")
+    assert launch_advisory(stubs) == (0, "", "")
 
 
 def test_advisory_hook_with_python_still_runs(tmp_path):
     path = real_python(tmp_path)
-    code, out, _ = launch_advisory("coach_prompt.py", {"prompt": "x " * 1200}, path)
-    assert code == 0 and "plan mode" in out.lower()
+    data = tmp_path / "data"
+    data.mkdir()
+    code, out, _ = launch_advisory(path, CLAUDE_PLUGIN_DATA=str(data), EVAL_RUN="")
+    assert code == 0 and "guard report" in out
 
 
 def test_a_guard_with_no_python_still_blocks_even_after_the_flag_exists(tmp_path):

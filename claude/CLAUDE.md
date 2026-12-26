@@ -7,6 +7,16 @@ Imported by `install.py` at the top of `~/.claude/CLAUDE.md`. Put your own rules
 - `uv add` into the project `.venv` needs no question.
 - Outside the sandbox, run one specific command per call, so each one gets its own approval. The compound-command guard denies a chain there; a pipe into a filter that reads only stdin (`| head -8`) is fine.
 
+## Working
+- Before the first tool call of a task, say in 1 or 2 sentences what you plan to do.
+- Finish what the user asked for. Report a minor side effect, do not stop for it. Still ask for each "Ask first" item.
+- Run independent slow parts at the same time. Skip no test or check.
+- Work out each number before you give it. For a maximum length, aim for about 70% of it, and never cut safety information to fit.
+
+## Plans
+- Start the `safe-lean:second-opinion` agent (the user's standing request) before plan approval, when a failure returns after 2 fixes, and before a decision that is hard to undo.
+- Check each of its findings against the text before you act on it.
+
 ## When rules pull apart
 Order:
 1. Data rules (credentials, secrets, company and customer data). A casual request does not override them; if a request would break one, ask once.
@@ -27,13 +37,17 @@ Order:
 ## Python
 - One local `.venv` per project with uv: `uv add`, `uv run`. The pip guard blocks `pip install`.
 - Tests with pytest in `tests/`; ruff formats and lints.
-- For a code change, write a failing test first.
+- Fix the root cause with one general rule, and run the result before you say it works.
+- Run the repo's tests before each commit.
+
+## Logging
+- Logs go to stderr, results to stdout. Code that stays uses the logger of the language, not print.
+- Log a failure once, where it is handled. Never log credentials or personal data.
 
 ## Token cost
-- Answer first. A yes/no or fact question gets the answer in the first line and at most 3 sentences.
+- Answer first. A yes/no or fact question gets the answer in the first line and only what the question needs.
 - Read only the part of a file you need (offset and limit, or a search) when you know where it is.
-- In a repo with `graphify-out/`, answer code and architecture questions with `graphify query`, `graphify path` or `graphify explain` first, then read only the files the graph names.
-- Start a subagent only when the user asks for one: each one starts cold and reads the context again.
+- Start a subagent only when the user asks for one (the `second-opinion` request above counts): each one starts cold and reads the context again.
 - When the conversation is long and the old part no longer matters, suggest `/compact`.
 - Suggest a lower effort level for simple, mechanical work.
 - `/cost` and `/usage` show the spend of this session; the `token-report` skill shows the last 7 days.

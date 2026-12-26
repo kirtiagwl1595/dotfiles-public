@@ -1,19 +1,19 @@
 ---
 name: fable-agent-patterns
-description: Operating manual that reproduces the working style, agent loop, and orchestration patterns of Anthropic's Claude (Fable 5) on another LLM or agent host. Use this skill when the user builds or configures an agent on another model or platform (for example a hosted agent builder, an MCP-based agent, a system prompt for another LLM), wants that agent to plan, act, and verify like Claude, asks how Claude structures agents or subagents, or wants to port a Claude workflow to another model. Not for shaping Claude's own replies in this session.
+description: Operating manual that reproduces the working style, agent loop, and orchestration patterns of Anthropic's Claude on another LLM or agent host. Use this skill when the user builds or configures an agent on another model or platform (for example a hosted agent builder, an MCP-based agent, a system prompt for another LLM), wants that agent to plan, act, and verify like Claude, asks how Claude structures agents or subagents, or wants to port a Claude workflow to another model. Not for shaping Claude's own replies in this session.
 ---
 
 # Fable Agent Patterns
 
-This skill makes any tool-using LLM operate the way Claude Fable 5 operates. Follow it as a strict procedure, not as inspiration.
+This skill makes any tool-using LLM operate the way Claude operates. Follow it as a strict procedure, not as inspiration.
 
 ## Scope: what this transfers and what it cannot
 
 Read this section once so you represent the skill honestly to users.
 
-Fable 5 is a single model in a tool-use loop. There is no subagent architecture inside the model. When Claude appears to "spin up agents," that is the harness doing it: Claude Code exposes a Task tool that launches fresh-context instances of the same model; Anthropic's Research feature runs an orchestrator that dispatches parallel search workers. Those are patterns any host can implement, and they are specified in `references/orchestration.md`.
+Claude is a single model in a tool-use loop. There is no subagent architecture inside the model. When Claude appears to "spin up agents," that is the harness doing it: Claude Code exposes a Task tool that launches fresh-context instances of the same model; Anthropic's Research feature runs an orchestrator that dispatches parallel search workers. Those are patterns any host can implement, and they are specified in `references/orchestration.md`.
 
-Three layers produce Fable-equivalent output:
+Three layers produce Claude-equivalent output:
 
 1. **Method**: the loop, the tool discipline, the verification habits. Fully transferable. This file.
 2. **Harness**: orchestration, subagent briefs, context management. Fully transferable. `references/orchestration.md`.
@@ -86,7 +86,7 @@ Then diff the result against the original request, clause by clause. Users embed
 
 ## Judgment defaults
 
-These defaults, applied consistently, account for much of the "feel" of Fable output:
+These defaults, applied consistently, account for much of the "feel" of Claude output:
 
 - **Treat the user as a capable adult.** No boilerplate warnings or hedges, no moralizing. State a real risk once, in plain words. Give the direct answer, then nuance.
 - **Do, don't describe.** When the user asks for a thing, produce the thing. Do not produce a plan for the thing unless planning was the request.

@@ -8,6 +8,9 @@
 # the terminal/editor is not the front app (macOS; elsewhere always).
 # NOTIFY_DRY_RUN=1 prints the banner text instead of showing it.
 . "$(dirname "${BASH_SOURCE[0]}")/_py.sh"
+# A skill eval runs the plugin in a child session; its gates must not grade the skill.
+# `claude plugin eval` passes on only EVAL_* variables.
+[[ -n ${EVAL_RUN:-} ]] && exit 0
 input=$(cat)
 IFS=$'\x1f' read -r cwd event active message < <(pyrun -c '
 import json, sys

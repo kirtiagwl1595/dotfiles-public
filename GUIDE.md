@@ -3,11 +3,11 @@ title: "Claude Code setup: user guide"
 ---
 
 How to work with this setup after the install: where files go, how Claude Code finds its rules, what the guards block, which skills you have, and which habits save tokens.
-For the install steps and the failure table, read the [README](README.md). For the design reasons, read [docs/decisions.md](docs/decisions.md). For setup notes and sandbox gotchas, read [docs/SETUP.md](docs/SETUP.md). For the loop engine, read [docs/loop-engineering.md](docs/loop-engineering.md).
+For the install steps and the failure table, read the [README](README.md). For the design reasons, read [docs/decisions.md](docs/decisions.md). For setup notes and sandbox gotchas, read [docs/SETUP.md](docs/SETUP.md).
 
 This guide has a web version, `docs/guide.html`. Rebuild it with `docs/build.sh` (needs `pandoc`; on Windows, run it in Git Bash).
 
-Which OS: every command below works on macOS, Linux and Windows, unless a line says otherwise. Three things are not for native Windows: zsh (use the PowerShell profile there), the sandbox, and the loop engine. WSL2 has all three: install Claude Code inside WSL2 to use them. On Windows, use PowerShell or Git Bash for the terminal commands.
+Which OS: every command below works on macOS, Linux and Windows, unless a line says otherwise. Two things are not for native Windows: zsh (use the PowerShell profile there) and the sandbox. WSL2 has both: install Claude Code inside WSL2 to use them. On Windows, use PowerShell or Git Bash for the terminal commands.
 
 # 1. Your folders
 
@@ -21,7 +21,7 @@ Which OS: every command below works on macOS, Linux and Windows, unless a line s
 │   ├── CLAUDE.md              your rules, plus the import lines from this repo
 │   ├── settings.json          your settings, plus the safe values from this repo
 │   └── plugins/               the safe-lean plugin and any optional plugin
-└── .config/claude/            small switch files for opt-in hooks, your private-terms list, loop profiles
+└── .config/claude/            small switch files for opt-in hooks, your private-terms list
 ```
 
 | Rule | Why |
@@ -59,10 +59,10 @@ The steps:
 | Step | What it does | OS |
 |---|---|---|
 | `tools` | Checks `git`, `claude`, Git Bash and the sandbox tools; offers to install one | all |
-| `rules` | Adds the import lines to `~/.claude/CLAUDE.md` | all |
+| `rules` | Adds the import lines to `~/.claude/CLAUDE.md`; links the rules in `claude/rules/` to `~/.claude/rules/` (copies on Windows). It adds a missing file with no question, and asks before it replaces yours. | all |
 | `settings` | Merges the safe settings into `~/.claude/settings.json` | all (the sandbox file: macOS and Linux) |
 | `git` | Includes `git/config.shared` in `~/.gitconfig` | all |
-| `plugin` | Installs or updates the `safe-lean` plugin | all |
+| `plugin` | Installs or updates the `safe-lean` plugin; asks to uninstall the retired `addy-picks` plugin | all |
 | `delta` | Offers `git/config.delta` (the `delta` git pager) | all |
 | `shell` | A zsh block in `~/.zshrc` and `~/.zprofile`; vim, starship and editorconfig; on Windows, the PowerShell profile | zsh: macOS, Linux; profile: Windows |
 | `statusline` | Offers `claude/statusline.sh` as your status line | all (needs `jq`) |
@@ -123,7 +123,7 @@ Commands and tips:
 |---|---|---|---|---|
 | `minimal` | essentials | 5 | 3 | 5 |
 | `developer` | + core-cli, shell, dev-checks, data-utils, fonts | 30 | 19 | 25 |
-| `full` | + utilities, apps | 44 | 25 | 34 |
+| `full` | + utilities, rust, apps | 46 | 25 | 35 |
 | `work` | `developer` + work-extras | 31 | 19 | 26 |
 
 1. Run `./install.sh --only packages` (Windows: `.\install.cmd --only packages`).
@@ -155,7 +155,7 @@ The `shell` step adds a block `# >>> dotfiles-public zsh >>>` to `~/.zshrc` and 
 | `lg` | `lazygit`, git in a terminal UI |
 | `gs` | `git status -sb` |
 | `py`, `act`, `venv` | `uv run python`, activate `.venv`, make a `.venv` |
-| `newproj <dir>` | A new uv project with a Jupyter kernel |
+| `newproj <dir>` | A new uv project with a Jupyter kernel and the project files of `claude/scaffold.py`. For private data: `newproj <dir> --private` |
 | `cw <task>` | Claude in its own git worktree and branch (parallel agents) |
 | `pkgadd`, `pkgkeep`, `pkgtrials` | Shortcuts for `install.py pkg add`, `keep` and `list` |
 | `brewup`, `update_all` | Update Homebrew; update the OS, Homebrew and uv tools |
@@ -173,32 +173,70 @@ The `shell` step copies `shell/powershell/Microsoft.PowerShell_profile.ps1` to t
 
 # 5. Start a project
 
-Ask Claude: "start a new project called churn-model" (the `new-project` skill). It makes the folder, the uv project and `.venv`, a Jupyter kernel, the project template, the tests and the first commit. It asks before it creates a private repo on GitHub or GitLab.
+Ask Claude: "start a new project called churn-model" (the `new-project` skill). It makes the folder, the uv project and `.venv`, a Jupyter kernel, the project files, the tests and the first commit. It asks if the project handles private data, and if it is local or remote. It asks before it creates a private repo on GitHub or GitLab. Python is the default. For Rust or another language, say so (see "Rust" below).
 
 By hand, the same on all three OS:
 
 1. `mkdir ~/git/churn-model`, then `cd ~/git/churn-model`, then `git init`. (This works in bash, zsh and PowerShell.)
-2. `uv init`, then `uv add pandas`. `uv` makes the `.venv`. In zsh, `newproj ~/git/churn-model` does steps 1 and 2 and adds a Jupyter kernel.
+2. `uv init`, then `uv add pandas`. `uv` makes the `.venv`. In zsh, `newproj ~/git/churn-model` does steps 1 and 2, adds a Jupyter kernel and writes the project files.
 3. `claude`, then type `/setup-repo`.
 
 Install `uv` if you have none: it is in the `essentials` group of the packages for `brew` and `winget` (macOS `brew install uv`, Windows `winget install --id astral-sh.uv -e`). On Linux, use `brew` or the installer on the uv documentation page: `apt` has no `uv`.
 
-The project template (`claude/templates/project/`) gives:
+A new Python project gets these files (`claude/templates/common/` and `claude/templates/project/`):
 
 ```
 <project>/
-├── CLAUDE.md                 project rules for Claude
-├── .claude/settings.json     project permissions
+├── AGENTS.md                 project rules for every AI coding tool
+├── CLAUDE.md                 imports AGENTS.md; Claude-only lines go here
+├── ARCHITECTURE.md           what the parts are and how they connect
+├── .gemini/settings.json     tells Gemini CLI to read AGENTS.md
+├── .claude/settings.json     project permissions (not on native Windows)
+├── README.md
 ├── .github/                  pull request template
-├── .pre-commit-config.yaml   ruff runs before each commit
+├── .pre-commit-config.yaml   ruff, key checks, gitleaks and pytest before each commit
 ├── pyproject.toml, uv.lock   packages (uv add ...)
 ├── src/                      code that is kept
-├── tests/                    pytest, with a smoke test
-├── evals/                    golden examples (section 14)
+├── tests/                    pytest: a smoke test and a doc test
+├── evals/                    golden examples (section 12)
 ├── notebooks/                Jupyter
 ├── data/raw/                 input data (never committed)
-└── docs/                     doc rules, decisions.md, tests/test_docs.py
+└── docs/                     doc rules, design.md, decisions.md
 ```
+
+## One rules file for every AI tool
+
+`AGENTS.md` holds the rules of a project. It is an [open standard](https://agents.md) that many AI coding tools read. `CLAUDE.md` imports it with `@AGENTS.md`. For a tool that does not read it, say "read `AGENTS.md` first".
+
+> Warning: the Claude guards do not run in other tools. There, nothing blocks a read of a secret file. The tests and the commit checks still run.
+
+To add the project files without Claude, run this from the root of your clone:
+
+```
+bash claude/hooks/py.sh ../scaffold.py <python|rust|other> <dir>
+```
+
+It never overwrites a file that has content. It marks a new file with `+` and a kept file with `=`. The options:
+
+| Option | Does |
+|---|---|
+| `--private` | For private data: adds a threat model, a folder for synthetic fixtures and a commit check that rejects data files |
+| `--existing` | For a repo that has code: adds only the docs, the commit checks and the doc test |
+| `--check` | Prints the report and writes nothing |
+
+On native Windows it writes no `.claude/settings.json`: there is no sandbox, so its allow rules would run commands with no question.
+
+The commit checks start after `uvx pre-commit install`. They need `gitleaks` on PATH: it is in the `dev-checks` package group (section 4).
+
+## Rust
+
+Rust is an option for a new project. Python stays the default. Ask for it, for example "start a new Rust project called log-filter". You need `cargo` (install it with `rustup`). On Windows you also need the Visual Studio C++ Build Tools.
+
+The sandbox does not open crates.io or the cargo caches. A command that downloads crates runs outside the sandbox, so Claude asks you first. `cargo install`, `cargo publish` and `cargo login` also ask.
+
+The Rust rules are in `claude/rules/rust.md`. The `rules` step links them to `~/.claude/rules/` (a copy on Windows). Claude loads them only when it reads or edits a `.rs` or `Cargo.toml` file. The `rust` package group (`rustup`, `cargo-audit`) is in the `full` profile (section 4). After `rustup` is installed, run `rustup default stable`.
+
+The Rust files come from `claude/templates/rust-project/` (`AGENTS.md`, `.pre-commit-config.yaml`, `src/main.rs`) and `claude/templates/common/`. Then `cargo init --bin` makes the crate around them. `/setup-repo` offers a Python repo an opt-in Rust section for its `AGENTS.md`, and writes it only on your yes.
 
 The daily loop:
 
@@ -223,15 +261,31 @@ These guards run on every OS. They start through `claude/hooks/py.sh`, which fin
 | runs `pip install` | `guard_pip` | Blocked. Says "use `uv add`". |
 | commits, pushes or merges on `main` | `guard_main_branch` | Blocked. Says "make a branch". |
 | reads or writes SSH keys, cloud or git credentials, keychains, `.env` files or `~/Documents` | `guard_secrets` | Blocked |
-| chains commands (`a && b`, `$(...)`, `bash -c`) | `guard_compound` | Checks each part against the ask and deny rules. Outside the sandbox, denies a chain of steps that are not all allowed. |
+| chains commands (`a && b`, `$(...)`, `bash -c`) | `guard_compound` | Checks each part against the ask and deny rules. Denies a command from the Bash tool that it cannot parse (asks for PowerShell). Asks for a forced branch delete and for a git command that skips the Git hooks. Outside the sandbox, denies a chain of steps that are not all allowed. |
 | writes a term from your own list into lessons, Claude memory or a `dotfiles` repo | `guard_private_terms` | Blocked. The list is `~/.config/claude/private-terms.txt`, one term per line. No file: no effect. |
-| runs a loop (section 11) | `guard_loop` | Denies writes outside the loop worktree, edits of tests and checks, agent git writes and PR creation. Acts only while a loop runs. |
 
 Opt out of the main-branch guard for one repo: `git config claude.allowMain true`.
 
 The deny rules also stop Claude's file tools from editing `.git/config` and `.git/hooks/`, in the current project and in every repo below `~/git`. A Git hook runs code on each commit, so this keeps Claude from planting one. `/setup-repo` writes the same rule for a repo in another folder (section 9).
 
 What each guard matches in detail: [README](README.md), section "What each guard blocks".
+
+## The deny log
+
+Each block, deny or ask of a guard adds one line to a local log: the date, the hook, the guard, the kind, the session id and a short check name. The log never holds a path, a command or the reason text.
+
+At the start of a session, at most once in 7 days, you see a report of the last 7 days: denies, repeat tries, and which check asked how often. Claude does not get this text.
+
+The log is `deny-log.tsv` in `~/.claude/plugins/data/safe-lean-dotfiles-public/` (Windows: `%USERPROFILE%\.claude\plugins\data\safe-lean-dotfiles-public\`). The file `deny-report-last` next to it holds the time of the last weekly report: delete it to see the report at the next start. An eval run writes nothing.
+
+To print the report yourself:
+
+| OS | Command, from the root of your clone |
+|---|---|
+| macOS, Linux | `python3 claude/hooks/_deny_log.py report` |
+| Windows | `py -3 claude\hooks\_deny_log.py report` |
+
+The report covers the last 30 days. `--days N` changes that, and `--log FILE` reads another log file.
 
 ## Permission modes
 
@@ -253,15 +307,14 @@ The advisory hooks start with `py.sh --advisory`: with no Python they do nothing
 
 | Hook | What it does | On by default |
 |---|---|---|
-| `coach_prompt` | A one-line tip when a prompt says "just quickly" or is very long, or when a disabled plugin of this repo fits your prompt | yes |
-| `churn_watch` | Says when one file was edited many times in a session (a sign of patch-on-patch code); points to `/step-back` | yes |
 | `after_python_edit` | Runs `ruff format` and `ruff check` on an edited `.py` file, when `ruff` is installed | yes |
-| `graphify_hint` | Points Claude to `graphify-out/` when a repo has a code graph | yes |
 | `notify` | A desktop note when Claude finishes or waits (macOS, Linux `notify-send`, Windows toast) | yes |
-| `test_gate` | Runs the repo's tests when Claude says it is done and `.py` files changed. It runs outside the sandbox. | no: create `~/.config/claude/test-gate` |
+| `_deny_log` | At session start, shows you the guard report (section 6), at most once in 7 days | yes |
+| `test_gate` | Runs the repo's tests when Claude says it is done and `.py` files changed. It uses the repo's `.venv` when that has pytest, else `uv`. It runs outside the sandbox. | no: create `~/.config/claude/test-gate` |
 | `lesson_gate` | Asks once for a lesson file in `.claude/lessons/` after real work | no: create `~/.config/claude/lesson-gate` |
 | `guard_live_checkout` | Blocks edits and file-changing git in a clone that you name as "live" | no: list the folder in `~/.config/claude/live-checkout.txt` |
-| `guard_egm` | Asks before an EGM reviewer agent starts outside a run that you began. Acts only when an EGM plugin is installed. | yes |
+
+A change inside a submodule does not start `test_gate` or `lesson_gate`.
 
 An empty file is enough for `test-gate` and `lesson-gate`. To turn one off, delete the file. Windows: the folder is `%USERPROFILE%\.config\claude`.
 
@@ -273,16 +326,25 @@ An empty file is enough for `test-gate` and `lesson-gate`. To turn one off, dele
 
 | Skill | What it does |
 |---|---|
-| `/setup-repo` | Makes the current repo Claude-forward on branch `chore/claude-forward`. Asks before push and PR. A team repo gets only local, ignored files. |
-| `/new-project` | A new Python project (section 5) |
+| `/setup-repo` | Makes the current repo ready for Claude and other AI tools (`AGENTS.md`, `CLAUDE.md`) on branch `chore/claude-forward`. Asks before push and PR. A team repo gets only local, ignored files. |
+| `/new-project` | A new Python or Rust project (section 5) |
 | `/token-report` | Your Claude Code token use and cost: today, the last 7 days, and each session |
 | `/staff-engineer` | For a feature or a multi-file change: read first, two options, the tests, the failure modes, then code |
-| `/step-back` | Stops patch-on-patch code: writes one general rule, rewrites to it, deletes the patches, folds the tests into one table |
-| `/slop-audit` | Audits an existing repo for patch-on-patch code and slop; ranks the hot spots; fixes only the findings you pick |
 | `/rdf-check` | Validates RDF files and runs SPARQL with Apache Jena. Install Jena: `scripts/install-jena.sh` (Windows: `scripts/install-jena.ps1`). |
-| `/loop-engineer`, `/loop-audit`, `/loop-approve` | The loop engine (section 11). You type these; Claude does not start them. |
 
-The full names have the plugin first: `/safe-lean:setup-repo`, `/safe-lean:loop-engineer` and so on. Type `/` to see all skills. Say the task in your own words, and Claude loads the matching skill.
+The full names have the plugin first: `/safe-lean:setup-repo`, `/safe-lean:new-project` and so on. Type `/` to see all skills. Say the task in your own words, and Claude loads the matching skill.
+
+## A second opinion
+
+The agent `safe-lean:second-opinion` gives a read-only review of one plan, decision, claim, risky change or repeated failure. It runs on Opus at high effort, so it uses more of your plan than a small agent.
+
+The shared rules tell Claude to start it:
+
+- before you approve a plan,
+- when the same failure returns after 2 fixes,
+- before a decision that is hard to undo.
+
+The agent's description also names a claim that no test can check, and a risky change in unfamiliar code. Claude checks each finding against the text before it acts. To start it yourself, type "get a second opinion on this plan".
 
 ## Optional plugins
 
@@ -292,7 +354,6 @@ Each plugin adds its skill descriptions to every session, so install only what y
 |---|---|---|
 | `writing-skills` | `ste-visual-first`, `technical-doc-standards`, `winston-presentations`, `fable-agent-patterns` | This repo's own writing skills |
 | `anthropic-skills` | `docx`, `pdf`, `pptx`, `xlsx`, `skill-creator` | By Anthropic, unmodified, Apache 2.0. For Claude Code users who do not get these skills from claude.ai. |
-| `addy-picks` | `doubt-driven-development` | A fresh-context adversarial review of code and decisions during work. MIT. |
 | `ecc-picks` | `eval-harness` | Helps design bigger eval suites. MIT. |
 | `hf-picks` | `hf-cli` | The Hugging Face `hf` command. Leave it disabled until you need it. Apache 2.0. |
 
@@ -316,63 +377,16 @@ On Windows, run these in Git Bash. A folder of repos works too: it sets up each 
 - A repo with uncommitted work is skipped.
 - A setup branch with an older setup, or built on other work, shows as stale. Do not merge a stale branch as setup. The tool never deletes or rewrites it.
 - It never pushes.
+- It notes a repo that has no `CLAUDE.md` or no `AGENTS.md`. Run `/setup-repo` there: it writes both, and it offers the project files of `scaffold.py`.
+- When a commit check fails, it shows the last 30 lines of the output.
 
 `forge.sh` is one helper for GitHub and GitLab: `bash claude/forge.sh kind`, `auth-check`, `whoami` and `pr-create`. It reads the host from the `origin` URL, never targets `upstream`, and needs no Python. Add `--dry-run` as the first argument to print the command instead of running it.
 
-# 10. Stop band-aid code
-
-A band-aid is a special case that makes one reported input work: a third `if`, a third test, all green. It passes its own test, so a failing test never stops it. These layers watch for signals that a band-aid cannot hide:
-
-```
- write time   CLAUDE.md rule: before a 2nd special case on one idea ─┐
- edit time    churn_watch hook: many edits of one file              ─┼─► /step-back
- you          "band-aid", "hack", "step back"                       ─┘     1. write the one rule for all cases
-                                                                           2. two designs, pick one
- after        /slop-audit ──► report ──► fix one finding per branch        3. rewrite, delete the patches
-                                                                           4. fold tests into one table, keep every row
-```
-
-Clean an existing repo:
-
-1. Open Claude in the repo and type `/slop-audit`. It runs only read commands and writes a report in `.claude/audits/` (never committed).
-2. Pick 1 to 3 findings from the report. Start with a file that is changed often and is complex.
-3. Claude fixes each finding on its own branch. Tests that pin today's behavior come first, then the `/step-back` steps.
-
-`churn_watch` sees only Edit, Write and MultiEdit calls. A file changed through Bash does not count.
-
-# 11. Verified improvement loops
-
-A loop improves one target (a script, a skill or a repo task) in its own git worktree. Claude does the work. Hooks run the checks after each try, keep a gain, revert a loss, and stop at success, at the cap, when nothing improves, or at 90 percent of your usage limit. You approve the result.
-
-```
- you: /safe-lean:loop-audit                          ──► ranked list of what has no verifier
- you: /safe-lean:loop-engineer script scripts/bench-shell.sh   ──► worktree, checks, .loop/LOOP.md
- you: /safe-lean:loop-engineer confirm               ──► branch loop/<slug>, setup commit
-      each turn: cause ──► edit ──► verify ──► Stop hook: keep (commit) or revert
-      ends: checks pass, the cap, 2 turns with no gain, or the usage limit ──► bundle
- you: read .loop/bundle.md and decide (the loop never pushes)
- you: /safe-lean:loop-approve <slug>                 ──► branch feature/loop-<slug>, bundle and lesson copied
-```
-
-| Fact | Detail |
-|---|---|
-| Platforms | macOS, Linux and WSL2. On native Windows the loop hooks do nothing and normal work is never blocked. |
-| Targets | `script <path>`, `task "<goal>"` or `skill <name>` |
-| Stop | `/safe-lean:loop-engineer stop` |
-| Allow one more file | `/safe-lean:loop-engineer allow <path>` |
-| Locked during a loop | Tests, checks, lint config and the loop spec (`guard_loop`) |
-| Output | `.loop/bundle.md` in the loop worktree. Never create `.loop/` by hand. |
-| Profiles | A repo gets the work profile unless a rule maps it to personal. Put your rules in `~/.config/claude/loop-profiles.local.json`. |
-| Agents | `loop-diagnoser` (finds causes), `loop-log-reader` (returns only the failures of a long command), `loop-reviewer` (answers three review questions once for each bundle) |
-| Usage stop | Needs a status line script that writes `rate_limits.json` to the loop state folder. This repo's `claude/statusline.sh` does not write it, so the usage stop is off and the bundle says so. |
-
-Run a loop in the work profile in manual or accept-edits mode, not auto mode. Design, rules and file formats: [docs/loop-engineering.md](docs/loop-engineering.md).
-
-# 12. The status line
+# 10. The status line
 
 The `statusline` step offers `claude/statusline.sh` as your status line. It shows `model · ctx 34% · branch ✘2 · $0.42 · cache 91%`: the model, the context used, the branch and the count of uncommitted files, the session cost and the prompt-cache hits. It needs `jq`; without it, it prints only `Claude`. It works in Git Bash on Windows.
 
-# 13. Save tokens
+# 11. Save tokens
 
 Quality first: pick a strong model for hard work. Cut only waste.
 
@@ -389,7 +403,7 @@ Quality first: pick a strong model for hard work. Cut only waste.
 
 `graphify` is an optional third-party tool. This repo does not install it. The setup sets the subagent model to `sonnet` (`CLAUDE_CODE_SUBAGENT_MODEL` in `claude/settings.base.json`); your own `~/.claude/settings.json` wins if you set another.
 
-# 14. Secrets and evals
+# 12. Secrets and evals
 
 ## Secrets
 
@@ -405,7 +419,7 @@ Keep keys out of `.env` files in git and out of chat. The guards block Claude fr
 2. Export the key in your own terminal, for example `export ANTHROPIC_API_KEY=...` (PowerShell: `$env:ANTHROPIC_API_KEY = "..."`). Then run the command that needs it.
 3. If Claude needs to know which variables exist, give it only the names.
 
-In the sandbox (macOS, Linux), the variables `GH_TOKEN`, `GITHUB_TOKEN`, `GITLAB_TOKEN`, `ANTHROPIC_API_KEY`, the AWS keys and `HF_TOKEN` are hidden from every command.
+In the sandbox (macOS, Linux), the variables `GH_TOKEN`, `GITHUB_TOKEN`, `GITLAB_TOKEN`, `ANTHROPIC_API_KEY`, the AWS keys, `CARGO_REGISTRY_TOKEN` and `HF_TOKEN` are hidden from every command.
 
 ## Evals: advice, enforce, measure
 
@@ -422,7 +436,7 @@ In the sandbox (macOS, Linux), the variables `GH_TOKEN`, `GITHUB_TOKEN`, `GITLAB
 
 Plain `pytest` skips project evals, so they never spend tokens by accident. Each line of `cases.jsonl` holds `input` and `expected`, or a `criteria` line for an LLM judge (needs `uv add --dev anthropic` and `ANTHROPIC_API_KEY` in your environment).
 
-# 15. Scripts
+# 13. Scripts
 
 All scripts are in `scripts/`. Run them from the root of your clone.
 
@@ -436,23 +450,24 @@ All scripts are in `scripts/`. Run them from the root of your clone.
 | `scripts/skill-zip.sh <skill>` | Packs one skill into a zip to upload to claude.ai | all (Python) |
 | `scripts/check-package-names.sh <manager>` | Reports package names that a manager does not know | macOS, Linux, Git Bash |
 | `scripts/bench-shell.sh` | Times your login zsh | macOS, Linux |
-| `scripts/ci-local.sh` | Runs the checks of the CI workflow on your computer, before you push | macOS, Linux, Git Bash |
+| `scripts/ci-local.sh` | Runs the checks of the CI workflow on your computer, all at the same time, before you push. It reports every failure and keeps the log of a failed check. | macOS, Linux, Git Bash |
 
-# 16. Run the tests of this repo
+# 14. Run the tests of this repo
 
 | Task | Command |
 |---|---|
-| Tests | `uv run --no-project --with pytest pytest -q tests` |
+| Tests | `uv run --no-project --with pytest --with pytest-xdist pytest -q -n auto --dist worksteal tests` |
 | Lint and format check | `uvx ruff@0.17.2 check .` and `uvx ruff@0.17.2 format --check .` |
 | Both, as CI does | `scripts/ci-local.sh` |
 
+If `scripts/ci-local.sh` says that the private-terms test was skipped, that run did not check for private terms.
+
 Change a guard: write a test first, run the tests, raise `version` in `claude/.claude-plugin/plugin.json`, add a dated section to `CHANGELOG.md`, commit, then run `claude plugin update safe-lean@dotfiles-public`. Claude Code copies a plugin once for each version: without a version change, the old guards keep running.
 
-# 17. More
+# 15. More
 
 - Install steps, failure table and undo: [README](README.md)
 - Setup notes and sandbox gotchas: [docs/SETUP.md](docs/SETUP.md)
 - Design decisions: [docs/decisions.md](docs/decisions.md)
-- The loop engine: [docs/loop-engineering.md](docs/loop-engineering.md)
 - What changed in each version: [CHANGELOG.md](CHANGELOG.md)
 - Claude Code docs: <https://code.claude.com/docs>

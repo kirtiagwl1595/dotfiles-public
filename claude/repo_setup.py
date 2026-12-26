@@ -42,8 +42,8 @@ START, END = (
     "# <<< claude-forward (dotfiles) <<<",
 )  # the same markers as the dotfiles setup, so a repo never gets two blocks
 
-# Personal per-repo folders: lessons and slop-audit reports quote code and are never committed
-# Lessons, audit reports and the loop runs that /loop-approve copies: personal, never committed
+# Personal per-repo folders: lessons and audit reports quote code and are never committed.
+# loop-runs: a removed skill wrote it, and a repo can still hold one.
 PERSONAL_DIRS = [".claude/lessons/", ".claude/audits/", ".claude/loop-runs/"]
 
 IGNORE = {
@@ -378,6 +378,7 @@ def tracked_personal(files):
     ]
 
 
+ERROR_LINES = 30  # of a failed commit check: enough for a pytest summary
 # One line for each end state of a repo; "nothing" prints only its warnings
 MESSAGES = {
     "team": "  ✓ {name}: team repo, skipped (only your own repos are changed; SAFE_LEAN_REPOS_ALL=1 for all)",
@@ -389,7 +390,7 @@ MESSAGES = {
     "nothing": "",
     "todo": "  → {name} [{langs}]: {what} on branch {branch}{note}",
     "detached": "  ! {name}: detached HEAD, skipped (switch to a branch, then run again)",
-    "failed": "  ! {name}: failed, nothing changed ({err})",
+    "failed": "  ! {name}: failed, nothing changed{err}",
     "committed": "  → {name}: committed on {branch} ({what}); not pushed{note}",
 }
 
@@ -469,6 +470,15 @@ def stale_remedy(repo, base, branch):
     )
 
 
+def rules_note(files):
+    """What the repo lacks to give every AI tool its rules. /setup-repo writes both files."""
+    if "CLAUDE.md" not in files:
+        return "  (no CLAUDE.md: run `claude` there, then /setup-repo)"
+    if "AGENTS.md" not in files:
+        return "  (no AGENTS.md: other AI tools do not get the rules, run /setup-repo)"
+    return ""
+
+
 def repo_name(repo, root):
     return shown(repo.relative_to(root)) if repo != root else repo.name
 
@@ -505,9 +515,7 @@ def status(repo, root, untrack):
     facts = {
         "name": name,
         "branch": BRANCH,
-        "note": ""
-        if shown and "CLAUDE.md" in shown.files
-        else "  (no CLAUDE.md: run `claude` there, then /setup-repo)",
+        "note": rules_note(shown.files if shown else []),
         # Every key that a MESSAGES line can name, so a new placeholder cannot raise KeyError
         "langs": "",
         "what": "",
@@ -546,10 +554,21 @@ def status(repo, root, untrack):
     return ("todo" if todo or personal else "nothing"), warnings, facts
 
 
-def error_line(e):
-    """The last line that git printed, else the error itself."""
-    lines = (getattr(e, "stderr", "") or "").strip().splitlines()
-    return lines[-1] if lines else str(e)
+def error_text(e):
+    """What git or a commit hook printed: one line in brackets, more lines as a block, else the error itself.
+
+    The last line of a hook alone hides the cause: a failed check prints its reason first.
+    """
+    output = getattr(e, "stderr", None) or ""
+    if isinstance(output, bytes):  # file_names() reads bytes
+        output = output.decode(errors="backslashreplace")
+    lines = output.strip().splitlines()
+    if len(lines) < 2:
+        return f" ({lines[0] if lines else e})"
+    cut = len(lines) - ERROR_LINES
+    if cut > 0:
+        lines = [f"… {cut} earlier lines not shown", *lines[cut:]]
+    return "; the last lines of the output:" + "".join(f"\n      {x}" for x in lines)
 
 
 def apply_repo(repo, facts):
@@ -559,9 +578,36 @@ def apply_repo(repo, facts):
     try:
         apply_one(repo, facts["start"], facts["todo"], facts["personal"])
     except (subprocess.CalledProcessError, Refused, OSError) as e:
-        facts["err"] = error_line(e)
+        facts["err"] = error_text(e)
         return "failed"
     return "committed"
+
+
+def link_node_modules(repo, tree):
+    """Link each ignored node_modules of the checkout into the throwaway worktree; returns the links.
+
+    Git does not carry ignored folders, so a commit check such as `tsc` found no packages there.
+    Python needs nothing: `uv run` makes its own .venv.
+    """
+    made = []
+    for name in file_names(
+        repo, "ls-files", "-z", "-oi", "--exclude-standard", "--directory"
+    ):
+        rel = Path(name)
+        link = tree / rel
+        # The parent can be missing on the default branch, or be a committed link that leaves the tree
+        if (
+            rel.name == "node_modules"
+            and link.parent.is_dir()
+            and link.parent.resolve() == link.parent
+            and not os.path.lexists(link)
+        ):
+            try:
+                link.symlink_to((Path(repo) / rel).resolve(), target_is_directory=True)
+            except OSError:  # Windows without the symlink privilege
+                continue  # the commit check runs without the packages and says so
+            made.append(link)
+    return made
 
 
 def apply_one(repo, start, todo, personal):
@@ -573,6 +619,7 @@ def apply_one(repo, start, todo, personal):
     with tempfile.TemporaryDirectory(prefix="claude-forward-") as tmp:
         tree = Path(tmp).resolve() / "tree"
         git(repo, "worktree", "add", "-q", "--detach", str(tree), start, check=True)
+        links = []
         try:
             for rel, text in todo.items():
                 path = tree / rel
@@ -587,10 +634,13 @@ def apply_one(repo, start, todo, personal):
                 git(tree, "rm", "-q", "--cached", "--", *personal, check=True)
             if todo:
                 git(tree, "add", "--", *todo, check=True)
+            links = link_node_modules(repo, tree)  # after `add`: no link is staged
             git(tree, "commit", "-q", "-m", SUBJECT, check=True)
             new = git(tree, "rev-parse", "HEAD", check=True)
             git(repo, "branch", "-q", "-f", BRANCH, new, check=True)
         finally:
+            for link in links:  # first: a removal must never reach the real packages
+                link.unlink()
             git(repo, "worktree", "remove", "--force", str(tree))
 
 
@@ -620,7 +670,7 @@ def report(root, apply=False, untrack=False):
             state, warnings, facts = status(repo, root, untrack)
         except subprocess.CalledProcessError as e:  # one broken repo, not the whole run
             state, warnings = "failed", []
-            facts = {"name": name, "err": error_line(e)}
+            facts = {"name": name, "err": error_text(e)}
         if line := protection_line(repo, name, apply):
             print(line)
         if state == "todo" and apply:

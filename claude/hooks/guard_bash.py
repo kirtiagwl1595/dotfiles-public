@@ -16,13 +16,6 @@ try:
     import guard_private_terms
     import guard_secrets
     from _common import run_guard
-
-    try:
-        import guard_loop
-    except ModuleNotFoundError as e:  # the loop engine is optional
-        if e.name != "guard_loop":
-            raise
-        guard_loop = None
 except Exception:  # noqa: BLE001 - SyntaxError too, not only ImportError
     print("Blocked: the Bash guards could not load. Report it.", file=sys.stderr)
     sys.exit(2)
@@ -35,5 +28,4 @@ if __name__ == "__main__":
         guard_main_branch.check,
         guard_live_checkout.check,
         guard_compound.check,
-        *([guard_loop.check] if guard_loop else []),
     )

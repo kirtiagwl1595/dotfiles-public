@@ -1,0 +1,25 @@
+# <name>
+
+Rules for people and for every AI coding tool. State only what is true for this repo.
+
+## Layout
+Planned (M1): name each main folder and what lives in it.
+
+## Commands
+Planned (M1): the exact commands to run, test, lint and format, and to add a package.
+- Turn on the commit checks once for each clone: `uvx pre-commit install`. It needs `uv` and `gitleaks` on the PATH.
+
+## Rules
+- Write a failing test first. Run the tests before each commit.
+- Add the test and lint commands to `.pre-commit-config.yaml` when they exist, so that each commit runs them.
+- Update the matching doc in the same commit as the code. The rules are in `docs/README.md`.
+- Never commit secrets or `.env` files. Do not open a secret file: ask for the variable names.
+- This project handles private data. Use only the synthetic data in `tests/fixtures/`, and never print or send real records. <!-- if private -->
+
+## Read when you need it
+Open only the doc that the task needs.
+- `ARCHITECTURE.md`: before you add or move a module.
+- `docs/design.md`: for the goal and the milestones.
+- `docs/decisions.md`: before you change a design choice.
+- `docs/README.md`: before you write a doc.
+- `docs/threat-model.md`: before you change how data is read, stored, logged or sent. <!-- if private -->

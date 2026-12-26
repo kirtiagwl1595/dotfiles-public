@@ -9,10 +9,14 @@ import io
 import json
 import os
 import re
+import select
+import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -309,6 +313,111 @@ def test_ci_local_warns_when_local_ruff_differs_from_the_ci_pin(tmp_path):
     assert "0.0.1" in out and "test.yml" in out
 
 
+def fake_ci(tmp_path, checks):
+    """A copy of the real ci-local.sh whose checks are quick fakes; its command line and env."""
+    items = "".join(f"  {shlex.quote(c)}\n" for c in checks)
+    text = CI_LOCAL.read_text(encoding="utf-8")
+    for name, body in (("CHECKS", items), ("OPTIONAL", "")):
+        text, found = re.subn(
+            rf"^{name}=\(\n.*?^\)$",
+            lambda _, n=name, b=body: f"{n}=(\n{b})",
+            text,
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        assert found == 1, name
+    repo = tmp_path / "repo"
+    stub(repo / "scripts" / "ci-local.sh", text)
+    stub(repo / ".github" / "workflows" / "test.yml", "")
+    (tmp_path / "tmp").mkdir()
+    cmd = [BASH, str(repo / "scripts" / "ci-local.sh")]
+    return cmd, {**os.environ, "TMPDIR": str(tmp_path / "tmp")}
+
+
+def run_fake_ci(tmp_path, checks):
+    cmd, env = fake_ci(tmp_path, checks)
+    return subprocess.run(
+        cmd, env=env, capture_output=True, text=True, check=False, timeout=60
+    )
+
+
+def meet(mine, other):
+    """A check that passes only while the other one runs too. It gives up after some seconds."""
+    return f"touch {mine}; for i in $(seq 200); do [ -e {other} ] && exit 0; sleep 0.05; done; exit 1"
+
+
+def test_ci_local_runs_the_checks_at_the_same_time(tmp_path):
+    p = run_fake_ci(tmp_path, [meet("a", "b"), meet("b", "a")])
+    assert p.returncode == 0, p.stdout + p.stderr
+
+
+def test_ci_local_reports_every_failed_check_and_keeps_its_log(tmp_path):
+    checks = ["echo log-$((1+1)); false", "true", "echo log-$((2+2)) >&2; exit 3"]
+    p = run_fake_ci(tmp_path, checks)
+    assert p.returncode == 1
+    lines = p.stdout.splitlines()
+    for line, check, result in zip(lines, checks, ["FAILED", "ok", "FAILED"]):
+        assert re.fullmatch(rf"{re.escape(check)}\s+{result}", line), line
+    assert lines[len(checks) :] == ["log-2", "log-4"]
+    assert "checks passed" not in p.stdout
+    logs = re.findall(r"\(log: (.+?)\)", p.stderr)
+    assert [Path(x).read_text(encoding="utf-8") for x in logs] == ["log-2\n", "log-4\n"]
+
+
+def test_ci_local_leaves_no_file_when_every_check_passes(tmp_path):
+    p = run_fake_ci(tmp_path, ["true", "echo quiet"])
+    assert p.returncode == 0, p.stderr
+    assert p.stdout.splitlines()[-1] == "ci-local: all checks passed"
+    assert "quiet" not in p.stdout.splitlines() and "SKIPPED" not in p.stdout
+    assert not list((tmp_path / "tmp").iterdir())
+
+
+def test_ci_local_says_when_the_private_term_check_was_skipped(tmp_path):
+    # The line pytest -rs prints for test_no_private_term: a skip must not look like a pass
+    message = re.search(
+        r'pytest\.skip\("([^"]*private terms file[^"]*)"\)',
+        (ROOT / "tests" / "test_public_content.py").read_text(encoding="utf-8"),
+    ).group(1)
+    line = f"SKIPPED [1] tests/test_public_content.py:1: {message}"
+    p = run_fake_ci(tmp_path, [f"echo {shlex.quote(line)}"])
+    assert p.returncode == 0, p.stderr
+    assert "test_no_private_term was SKIPPED" in p.stdout
+    # Without -rs, pytest does not print the reason and the warning stays silent
+    (suite,) = [c for c in yml_checks() if "pytest" in c]
+    assert " -rs " in suite
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
+def test_ci_local_stops_its_checks_when_it_is_stopped(tmp_path, sig):
+    # "; true" keeps bash -c as a parent, so the check is a process tree as the real ones are
+    cmd, env = fake_ci(tmp_path, ["touch up; sleep 30; true"])
+    # Every process of the run holds the write end: end of file means that all of them are gone
+    read_end, write_end = os.pipe()
+    # An ignored SIGINT is inherited and bash cannot trap it; a handled one is reset in the child
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    p = subprocess.Popen(
+        cmd,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        pass_fds=[write_end],
+    )
+    signal.signal(signal.SIGINT, before)
+    os.close(write_end)
+    try:
+        up = tmp_path / "repo" / "up"
+        deadline = time.monotonic() + 20
+        while not up.exists():
+            assert time.monotonic() < deadline, "the check did not start"
+            time.sleep(0.01)
+        p.send_signal(sig)
+        assert p.wait(timeout=20) == 128 + sig
+        assert select.select([read_end], [], [], 10)[0], "a check still runs"
+        assert not list((tmp_path / "tmp").iterdir())
+    finally:
+        p.kill()
+        os.close(read_end)
+
+
 # ── macos-defaults.sh ───────────────────────────────────────────────────────
 def test_macos_defaults_refuses_without_the_flag_the_installer_sets(tmp_path):
     code, out = sh(
@@ -489,6 +598,17 @@ def test_import_bundle_fast_forwards_main_and_removes_the_bundle(tmp_path):
     assert code == 0, out
     assert (target / "a.txt").read_text(encoding="utf-8") == "two\n"
     assert not list(downloads.glob("*.bundle"))
+
+
+def test_import_bundle_shows_why_the_push_failed(tmp_path):
+    _, target, downloads = bundle_scene(tmp_path)
+    git(target, "remote", "add", "origin", str(tmp_path / "gone"))
+    code, out = sh(
+        [BASH, str(target / "scripts" / "import-bundle.sh")],
+        env=import_env(tmp_path, target, downloads),
+    )
+    assert code == 0, out
+    assert "push to origin failed" in out and "does not appear to be a git" in out
 
 
 def test_import_bundle_stops_on_a_dirty_repo_and_keeps_the_bundle(tmp_path):

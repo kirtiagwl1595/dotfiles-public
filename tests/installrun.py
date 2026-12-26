@@ -5,6 +5,7 @@ manager is a stub that only logs its command line to $FAKE_LOG.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 
@@ -34,6 +35,40 @@ def fake_tool(bin_dir, name):
         path.write_text(POSIX_STUB, encoding="utf-8")
         path.chmod(0o755)
     return path
+
+
+CLAUDE_STUB = """import pathlib, sys
+here = pathlib.Path(__file__).parent
+words = " ".join(sys.argv[1:])
+with open(here / "claude.log", "a", encoding="utf-8") as f:
+    f.write(words + "\\n")
+if words in ("plugin list", "plugin marketplace list"):
+    sys.stdout.buffer.write((here / "list.txt").read_bytes())
+if words.startswith("plugin uninstall "):
+    print("uninstall says no")
+    sys.exit(UNINSTALL_EXIT)
+"""
+
+
+def fake_claude(tmp_path, listed="", uninstall_exit=0):
+    """(folder for PATH, log) of a claude that logs each call and lists `listed` as installed."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    script = bin_dir / "stub.py"
+    script.write_text(
+        CLAUDE_STUB.replace("UNINSTALL_EXIT", str(uninstall_exit)), encoding="utf-8"
+    )
+    (bin_dir / "list.txt").write_text(listed + "\n", encoding="utf-8")
+    if WIN:  # npm installs claude as a .cmd file too
+        text = f'@"{sys.executable}" "{script}" %*\r\n'
+        (bin_dir / "claude.cmd").write_bytes(text.encode())
+    else:
+        stub = bin_dir / "claude"
+        stub.write_text(
+            f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8"
+        )
+        stub.chmod(0o755)
+    return bin_dir, bin_dir / "claude.log"
 
 
 def fake_managers(tmp_path, *names):
@@ -105,3 +140,13 @@ def left_over(home):
         if x not in own and not (x + "/").startswith(SHIM_CACHE + "/"):
             found.append(x)
     return sorted(found)
+
+
+def clone(tmp_path):
+    """A copy of what install.py needs, so that a test can change the plugin or the rules."""
+    repo = tmp_path / "clone"
+    skip = shutil.ignore_patterns("__pycache__")
+    shutil.copytree(ROOT / "claude", repo / "claude", ignore=skip)
+    shutil.copytree(ROOT / "packages", repo / "packages", ignore=skip)
+    shutil.copyfile(INSTALL, repo / "install.py")
+    return repo

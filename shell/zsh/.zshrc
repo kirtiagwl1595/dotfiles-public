@@ -31,6 +31,10 @@ setopt HIST_FIND_NO_DUPS HIST_IGNORE_SPACE HIST_REDUCE_BLANKS HIST_VERIFY INTERA
 # ─────────────────────────────────────────────────────────────────────────────
 typeset -U path
 path=($HOME/.local/bin $path)
+# Homebrew does not link rustup (it conflicts with its rust formula)
+[[ -d ${HOMEBREW_PREFIX:-/opt/homebrew}/opt/rustup/bin ]] && path=(${HOMEBREW_PREFIX:-/opt/homebrew}/opt/rustup/bin $path)
+# cargo install puts programs here. Last, so that a system cargo stays the first choice
+[[ -d $HOME/.cargo/bin ]] && path+=($HOME/.cargo/bin)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 3. Completion (cached in ~/.cache/zsh, rebuilt at most once a day)
@@ -133,13 +137,19 @@ update_all() {
   echo "Done."
 }
 
-# New Python project with its own .venv and a Jupyter kernel named after it
+# New Python project with its own .venv, a Jupyter kernel named after it, and the project files of
+# claude/scaffold.py (AGENTS.md, docs, commit checks). For private data: newproj <dir> --private
 newproj() {
   local dir=${1:-.}
+  if [[ $dir == -* || $# -gt 2 || ( $# -eq 2 && $2 != --private ) ]]; then
+    echo "usage: newproj <dir> [--private]" >&2
+    return 2
+  fi
   mkdir -p "$dir" && cd "$dir" || return 1
   local name=${PWD:t}
   uv init --quiet --app --no-package --python 3.12 && uv add --dev ipykernel ruff pytest \
     && cat "$DOTFILES/claude/templates/pyproject-pytest.toml" >> pyproject.toml \
+    && python3 "$DOTFILES/claude/scaffold.py" python . ${2:+"$2"} \
     && uv run python -m ipykernel install --user --name "$name" --display-name "Python ($name)"
 }
 

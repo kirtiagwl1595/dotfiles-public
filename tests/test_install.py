@@ -8,19 +8,19 @@ import sys
 
 import pytest
 from hookrun import ROOT, env_for
-from installrun import left_over
+from installrun import clone, fake_claude, left_over
 
 INSTALL = ROOT / "install.py"
 SANDBOX_OS = sys.platform != "win32"
 
 
-def install(home, *args, answers="", path_prefix=None):
+def install(home, *args, answers="", path_prefix=None, script=INSTALL):
     env = env_for(home=home)
     env.pop("GIT_CONFIG_GLOBAL", None)
     if path_prefix:
         env["PATH"] = str(path_prefix) + os.pathsep + env["PATH"]
     p = subprocess.run(
-        [sys.executable, str(INSTALL), *args],
+        [sys.executable, str(script), *args],
         input=answers,
         capture_output=True,
         text=True,
@@ -212,14 +212,8 @@ def test_own_excludes_file_is_kept(tmp_path):
 
 
 # ── plugin ──────────────────────────────────────────────────────────────────
-@pytest.mark.skipif(os.name == "nt", reason="the stub claude is a shell script")
 def test_plugin_is_added_from_the_clone(tmp_path):
-    log = tmp_path / "claude.log"
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    stub = bin_dir / "claude"
-    stub.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\n', encoding="utf-8")
-    stub.chmod(0o755)
+    bin_dir, log = fake_claude(tmp_path)
     home = tmp_path / "home"
     home.mkdir()
     code, out = install(home, "--skip-tools", path_prefix=bin_dir)
@@ -229,17 +223,7 @@ def test_plugin_is_added_from_the_clone(tmp_path):
     assert "plugin install safe-lean@dotfiles-public" in calls
 
 
-def stub_claude_with_plugin(tmp_path, log):
-    """A claude that says safe-lean is installed, and logs every call."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    stub = bin_dir / "claude"
-    stub.write_text(
-        f'#!/bin/sh\necho "$@" >> "{log}"\necho "dotfiles-public safe-lean@dotfiles-public"\n',
-        encoding="utf-8",
-    )
-    stub.chmod(0o755)
-    return bin_dir
+INSTALLED = "dotfiles-public safe-lean@dotfiles-public"
 
 
 def cached_version(home, version):
@@ -253,11 +237,10 @@ PLUGIN_VERSION = json.loads(
 )["version"]
 
 
-@pytest.mark.skipif(os.name == "nt", reason="the stub claude is a shell script")
 @pytest.mark.parametrize("answer, updated", [("y\n", True), ("", False)])
 def test_an_old_plugin_copy_is_updated_on_yes(tmp_path, answer, updated):
     # Claude Code runs a cached copy per version: a git pull alone keeps the old one
-    log = tmp_path / "claude.log"
+    bin_dir, log = fake_claude(tmp_path, INSTALLED)
     home = tmp_path / "home"
     home.mkdir()
     cached_version(home, "0.0.1")
@@ -265,7 +248,7 @@ def test_an_old_plugin_copy_is_updated_on_yes(tmp_path, answer, updated):
         home,
         "--skip-tools",
         answers=answer,
-        path_prefix=stub_claude_with_plugin(tmp_path, log),
+        path_prefix=bin_dir,
     )
     assert code == 0, out
     assert (
@@ -273,9 +256,8 @@ def test_an_old_plugin_copy_is_updated_on_yes(tmp_path, answer, updated):
     ) is updated
 
 
-@pytest.mark.skipif(os.name == "nt", reason="the stub claude is a shell script")
 def test_the_current_plugin_copy_is_not_updated(tmp_path):
-    log = tmp_path / "claude.log"
+    bin_dir, log = fake_claude(tmp_path, INSTALLED)
     home = tmp_path / "home"
     home.mkdir()
     cached_version(home, PLUGIN_VERSION)
@@ -283,15 +265,14 @@ def test_the_current_plugin_copy_is_not_updated(tmp_path):
         home,
         "--skip-tools",
         answers="y\n",
-        path_prefix=stub_claude_with_plugin(tmp_path, log),
+        path_prefix=bin_dir,
     )
     assert code == 0, out
     assert "plugin update" not in log.read_text(encoding="utf-8")
 
 
-@pytest.mark.skipif(os.name == "nt", reason="the stub claude is a shell script")
 def test_check_names_the_plugin_update_and_runs_nothing(tmp_path):
-    log = tmp_path / "claude.log"
+    bin_dir, log = fake_claude(tmp_path, INSTALLED)
     home = tmp_path / "home"
     home.mkdir()
     cached_version(home, "0.0.1")
@@ -299,8 +280,135 @@ def test_check_names_the_plugin_update_and_runs_nothing(tmp_path):
         home,
         "--check",
         "--skip-tools",
-        path_prefix=stub_claude_with_plugin(tmp_path, log),
+        path_prefix=bin_dir,
     )
     assert code == 0, out
     assert "claude plugin update safe-lean@dotfiles-public" in out
     assert "plugin update" not in log.read_text(encoding="utf-8")
+
+
+def test_a_new_version_in_the_clone_updates_an_installed_0_3_0(tmp_path):
+    repo = clone(tmp_path)
+    manifest = repo / "claude/.claude-plugin/plugin.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    manifest.write_text(json.dumps({**data, "version": "99.0.0"}), encoding="utf-8")
+    bin_dir, log = fake_claude(tmp_path, INSTALLED)
+    home = tmp_path / "home"
+    home.mkdir()
+    cached_version(home, "0.3.0")
+    code, out = install(
+        home,
+        "--only",
+        "plugin",
+        answers="y\n",
+        path_prefix=bin_dir,
+        script=repo / "install.py",
+    )
+    assert code == 0, out
+    assert "99.0.0" in out
+    assert "plugin update safe-lean@dotfiles-public" in log.read_text(encoding="utf-8")
+
+
+# ── retired plugins ─────────────────────────────────────────────────────────
+RETIRED = "addy-picks@dotfiles-public"
+# The user's own plugins: the same name elsewhere, and names that only contain it
+OWN = ("addy-picks@other-market", f"my-{RETIRED}", f"{RETIRED}-fork")
+
+
+def retire(tmp_path, installed, *args, answers="", uninstall_exit=0):
+    """(output, claude calls) with a claude that lists `installed`."""
+    home = tmp_path / "home"
+    home.mkdir()
+    listed = "\n".join(
+        f"  ❯ {p}" for p in ("safe-lean@dotfiles-public", "dotfiles-public", *installed)
+    )
+    bin_dir, log = fake_claude(tmp_path, listed, uninstall_exit)
+    code, out = install(
+        home, "--only", "plugin", *args, answers=answers, path_prefix=bin_dir
+    )
+    assert code == 0, out
+    calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    return out, calls
+
+
+def uninstalls(calls):
+    return [c for c in calls if "uninstall" in c]
+
+
+def test_a_retired_plugin_is_uninstalled_on_yes_and_your_own_stay(tmp_path):
+    out, calls = retire(tmp_path, [RETIRED, *OWN], answers="y\ny\ny\n")
+    assert uninstalls(calls) == [f"plugin uninstall {RETIRED}"], out
+
+
+@pytest.mark.parametrize(
+    "installed, args, answers",
+    [
+        ([RETIRED], (), ""),  # no terminal: No
+        ([RETIRED], (), "n\n"),
+        ([RETIRED], ("--check",), "y\n"),
+        ([RETIRED], ("--skip-plugin",), "y\n"),
+        (list(OWN), (), "y\n"),
+    ],
+    ids=["no-terminal", "no", "check", "skip-plugin", "only-your-own"],
+)
+def test_nothing_is_uninstalled(tmp_path, installed, args, answers):
+    out, calls = retire(tmp_path, installed, *args, answers=answers)
+    assert not uninstalls(calls), out
+    if "--check" in args:
+        assert RETIRED in out
+
+
+def test_a_failed_uninstall_is_named_and_the_install_goes_on(tmp_path):
+    out, _ = retire(tmp_path, [RETIRED], answers="y\n", uninstall_exit=1)
+    assert "failed" in out and "uninstall says no" in out
+
+
+# ── path-scoped rules ───────────────────────────────────────────────────────
+RULE = "---\npaths:\n  - '**/*.zz'\n---\nshared rule\n"
+
+
+@pytest.fixture
+def rules_clone(tmp_path):
+    """(home, run) for a clone with its own rules file."""
+    repo, home = clone(tmp_path), tmp_path / "home"
+    home.mkdir()
+    (repo / "claude" / "rules").mkdir(exist_ok=True)
+    (repo / "claude" / "rules" / "zz-test.md").write_text(RULE, encoding="utf-8")
+
+    def run(*args, answers=""):
+        code, out = install(
+            home, "--only", "rules", *args, answers=answers, script=repo / "install.py"
+        )
+        assert code == 0, out
+        return out
+
+    return home, run
+
+
+def test_a_rules_file_lands_in_the_rules_folder(rules_clone):
+    home, run = rules_clone
+    run()
+    target = home / ".claude" / "rules" / "zz-test.md"
+    assert target.read_text(encoding="utf-8") == RULE
+    assert "changed" not in run()
+
+
+def test_check_names_the_rules_file_and_writes_nothing(rules_clone):
+    home, run = rules_clone
+    assert "zz-test.md" in run("--check")
+    assert not (home / ".claude").exists()
+
+
+@pytest.mark.parametrize("answer, replaced", [("", False), ("y\n", True)])
+def test_your_own_rules_file_is_replaced_only_on_yes(rules_clone, answer, replaced):
+    home, run = rules_clone
+    folder = home / ".claude" / "rules"
+    folder.mkdir(parents=True)
+    (folder / "zz-test.md").write_text("mine\n", encoding="utf-8")
+    (folder / "own.md").write_text("only mine\n", encoding="utf-8")
+    run(answers=answer)
+    text = (folder / "zz-test.md").read_text(encoding="utf-8")
+    assert text == (RULE if replaced else "mine\n")
+    assert (folder / "own.md").read_text(encoding="utf-8") == "only mine\n"
+    if replaced:
+        assert (folder / "zz-test.md.bak").read_text(encoding="utf-8") == "mine\n"

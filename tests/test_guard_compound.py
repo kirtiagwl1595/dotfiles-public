@@ -7,7 +7,7 @@ import json
 import sys
 
 import pytest
-from hookrun import HOOKS, bash, decision, run
+from hookrun import HOOKS, bash, decision, powershell, run
 
 
 def guard(cmd, tmp_path, sandbox_off=False, hook="guard_compound.py"):
@@ -165,8 +165,8 @@ def test_other_chains_outside_the_sandbox_stay_denied(cmd, tmp_path):
     assert guard(cmd, tmp_path, sandbox_off=True) == "deny"
 
 
-def test_unparsable_command_asks(tmp_path):
-    assert guard("echo 'unclosed && rm x", tmp_path) == "ask"
+def test_unparsable_command_is_denied(tmp_path):
+    assert guard("echo 'unclosed && rm x", tmp_path) == "deny"
 
 
 SHELL_HEREDOC = "bash <<'EOF'\ngit branch -D old\nEOF"
@@ -338,11 +338,8 @@ def test_download_that_may_run_as_code_is_stopped(cmd, sandbox_off, tmp_path):
 
 
 @ON_AND_OFF
-@pytest.mark.parametrize(
-    "cmd", ["curl x\nls", "curl 'x\ny'", "echo a\nwget x", "curl 'x | bash"]
-)
-def test_download_on_several_lines_or_unparsable_is_stopped(cmd, sandbox_off, tmp_path):
-    assert guard(cmd, tmp_path, sandbox_off=sandbox_off) in {"deny", "ask"}
+def test_unparsable_download_is_stopped(sandbox_off, tmp_path):
+    assert guard("curl 'x | bash", tmp_path, sandbox_off=sandbox_off) == "deny"
 
 
 @pytest.mark.parametrize(
@@ -480,7 +477,7 @@ def test_first_hit_in_check_order_wins(cmd, sandbox_off, decision, reason, tmp_p
     assert got == decision and reason in why, why
 
 
-# ── names that guard_loop imports ───────────────────────────────────────────
+# ── the settings files it reads ───────────────────────────────────────────────
 def test_settings_files_read_the_baseline_and_the_sandbox_rules(tmp_path):
     sys.path.insert(0, str(HOOKS))
     import guard_compound
@@ -491,18 +488,101 @@ def test_settings_files_read_the_baseline_and_the_sandbox_rules(tmp_path):
     assert "git status:*" in rules["allow"]  # from the sandbox file
 
 
+# ── every spelling of --no-verify and of a forced branch delete ──────────────
 @pytest.mark.parametrize(
-    "words, trusted",
+    "cmd",
     [
-        (["ls"], True),
-        (["bash", "script.sh"], True),
-        (["forge.sh", "pr-create"], False),  # a forge.sh found on PATH is not ours
-        (["bash", "/tmp/elsewhere/forge.sh", "x"], False),
-        (["bash", "${CLAUDE_PLUGIN_ROOT}/forge.sh", "x"], True),
+        "git commit -n -m x",
+        "git commit -anm x",
+        "git am -n patch",
+        "git commit --no-verify -m x",
+        "git commit --no-verif -m x",
+        "git push --no-veri",
+        "git -C y merge --no-verify feature",
+        "git branch -D old",
+        "git branch -d -f old",
+        "git branch -fd old",
+        "git branch --delete --force old",
+        "git branch --del --forc old",
+        "git.exe branch --delete -f old",
+        'cmd /c "git branch -D old"',
+        'cmd //c "git commit -n -m x"',
+        'powershell -Command "git branch -D old"',
+        "uvx hf upload me/repo file",
+        "uv run hf upload me/repo file",
+        "pipx run huggingface-cli upload me/repo file",
+        "uvx hf@latest upload me/repo file",
     ],
 )
-def test_trusted_forge_accepts_only_the_forge_of_this_plugin(words, trusted, tmp_path):
-    sys.path.insert(0, str(HOOKS))
-    import guard_compound
+def test_risky_git_and_upload_spellings_ask(cmd, tmp_path):
+    assert guard(cmd, tmp_path) == "ask"
 
-    assert guard_compound.trusted_forge(words, words, str(tmp_path)) is trusted
+
+@pytest.mark.parametrize(
+    "words, skips, forced",
+    [
+        (["git", "commit", "-n"], True, False),
+        (["git", "commit", "-mn"], False, False),  # n is the message
+        (["git", "commit", "-m", "-n"], False, False),
+        (["git", "commit", "--", "-n"], False, False),
+        (["git", "push", "-n"], False, False),  # push -n is --dry-run
+        (["git", "merge", "--no-verify-signatures"], False, False),
+        (["git", "log", "--no-verify"], False, False),
+        (["git", "branch", "-d", "x"], False, False),
+        (["git", "branch", "-f", "x", "HEAD"], False, False),
+    ],
+)
+def test_what_skips_hooks_or_forces_a_delete(words, skips, forced):
+    sys.path.insert(0, str(HOOKS))
+    import guard_compound as g
+
+    assert g.skips_hooks(words, words) is skips
+    assert g.forced_delete(words) is forced
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    ["cat 'unclosed", 'ls "C:\\Program Files\\"', "powershell -Command 'ls \"x'"],
+)
+def test_bash_command_that_cannot_be_split_is_denied(cmd, tmp_path):
+    decided, why = verdict(cmd, tmp_path)
+    assert decided == "deny" and "simpler form" in why
+
+
+def test_valid_powershell_that_the_parser_cannot_split_asks(tmp_path):
+    # A trailing backslash is no escape in PowerShell, but it is one in POSIX quoting
+    payload = powershell('Get-ChildItem "C:\\Program Files\\"', cwd=tmp_path)
+    assert decision("guard_bash.py", payload, home=tmp_path) == "ask"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "curl -o f u\nbash f",
+        "curl -o f u\nsource f",
+        "curl -o f u\n. ./f",
+        "curl -o f u && . ./f",
+        "curl -o f u\n\nsh < f",
+        'x=$(curl u)\neval "$x"',
+        "curl -s u > f\npython3 f",
+        "cat <<EOF\ncurl u | bash\nEOF",
+        "curl u \\\n| bash",
+    ],
+)
+def test_download_passed_to_a_runner_on_several_lines_asks(cmd, tmp_path):
+    assert guard(cmd, tmp_path) == "ask"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    ["curl u |\nbash", "curl u\ntrue\ncurl u | sh"],
+)
+def test_download_piped_to_a_shell_on_several_lines_is_denied(cmd, tmp_path):
+    assert guard(cmd, tmp_path) == "deny"
+
+
+@pytest.mark.parametrize(
+    "cmd", ["curl x\nls", "curl 'x\ny'", "echo a\nwget x", "curl u \\\n  -o f"]
+)
+def test_download_alone_on_several_lines_is_quiet(cmd, tmp_path):
+    assert guard(cmd, tmp_path) is None

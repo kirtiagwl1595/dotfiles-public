@@ -18,6 +18,24 @@ IDENTITY = {
 }
 
 
+def git(repo, *args):
+    """git in a test repo; its stdout."""
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def can_symlink(folder):
+    """False on a Windows computer where this user has no right to make symlinks."""
+    link = folder / "probe-link"
+    try:
+        link.symlink_to(folder, target_is_directory=True)
+    except OSError:
+        return False
+    link.unlink()
+    return True
+
+
 def env_for(home=None, **extra):
     """The full environment (Windows needs SYSTEMROOT), with HOME and USERPROFILE moved if asked."""
     # The guards read these; a developer's own values must not change a test result

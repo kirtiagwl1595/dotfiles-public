@@ -11,23 +11,23 @@ Start with the [README](../README.md) for what this repo does and how to install
  shell/                                   zsh block, PowerShell profile, vim, starship, editorconfig
  git/                                     config.shared, config.delta, gitignore_global
  scripts/                                 bundle, backup, macOS defaults, Jena, skill zip, checks
- docs/                                    this file, decisions.md, loop-engineering.md, the guide page
+ docs/                                    this file, decisions.md, the guide page
  claude/                                  Claude Code
  ├── CLAUDE.md, CLAUDE.style.md           shared rules and writing style, imported by ~/.claude/CLAUDE.md
+ ├── rules/                               path-scoped rules (rust.md), linked to ~/.claude/rules/
  ├── CLAUDE.*.example.md                  templates for your own about-me and computer files
  ├── settings.base.json                   merged into ~/.claude/settings.json (all OS)
  ├── settings.sandbox.json                merged too, on macOS and Linux only
  ├── merge_settings.py                    the merge: your values stay
  ├── repo_setup.py, forge.sh              helpers of the setup-repo skill
- ├── loopctl.py, loop_gate.py             the loop engine: checks and diff gate
- ├── loop-profiles.json                   which repos get the personal loop profile (ships empty)
+ ├── scaffold.py                          copies the project templates, never overwrites a file
  ├── statusline.sh                        the status line
  ├── .claude-plugin/                      makes this folder a plugin (safe-lean) and a marketplace
  ├── hooks/                               guards and advisory hooks, started by py.sh
- ├── skills/, agents/                     the safe-lean skills and the loop agents
+ ├── skills/, agents/                     the safe-lean skills and the second-opinion agent
  ├── plugins/                             optional plugins (section 6)
  ├── evals/                               skill trigger evals (run.sh)
- └── templates/                           project and loop files that skills copy
+ └── templates/                           project files that scaffold.py and the skills copy
  tests/                                   pytest for the installer, the hooks, the helpers and these docs
 ```
 
@@ -35,7 +35,8 @@ Start with the [README](../README.md) for what this repo does and how to install
 
 | Concept | What it is | Where here |
 |---|---|---|
-| CLAUDE.md | Instructions that Claude reads at the start of each session | `claude/CLAUDE.md`, `claude/templates/project/CLAUDE.md` |
+| CLAUDE.md | Instructions that Claude reads at the start of each session | `claude/CLAUDE.md`, `claude/templates/common/CLAUDE.md` |
+| AGENTS.md | Project rules for every AI coding tool. `CLAUDE.md` imports it. | `claude/templates/` |
 | settings.json | Permissions (allow, ask, deny), environment variables, sandbox | `claude/settings.base.json`, `claude/settings.sandbox.json` |
 | Permission mode | How much Claude asks before it acts. Switch with Shift+Tab. | Default mode at start; bypass mode off |
 | Hooks | Commands that Claude Code runs at fixed events. Exit code 2 blocks the call and sends the message to Claude. | `claude/hooks/hooks.json` |
@@ -49,39 +50,66 @@ Guards block. They fail closed: input a guard cannot parse is blocked (exit 2), 
 | Guard | Event | What it does |
 |---|---|---|
 | `guard_secrets.py` | PreToolUse, file tools and Bash | Blocks private folders and files (SSH, cloud and git credentials, keychains, `.env` files, `~/Documents`) from one table of roots, for file tools, shell words and globs. A PowerShell write (`Set-Content`, `Out-File`, `Add-Content`) counts as a write. |
-| `guard_bash.py` | PreToolUse, Bash and PowerShell | Runs the Bash guards below, and the Bash form of `guard_private_terms` and `guard_loop`, in one Python process. The strongest result wins: block, deny, ask. |
+| `guard_bash.py` | PreToolUse, Bash and PowerShell | Runs the Bash guards below, and the Bash form of `guard_private_terms`, in one Python process. The strongest result wins: block, deny, ask. |
 | `guard_pip.py` | through `guard_bash` | Blocks `pip install`, also `python -m pip` and `py -m pip` |
 | `guard_main_branch.py` | through `guard_bash` | Blocks history writes on `main` or `master`. Opt out per repo: `git config claude.allowMain true`. |
-| `guard_compound.py` | through `guard_bash` | One lexer and a table of checks. Splits a compound command and checks each part against the ask and deny rules. Denies a download piped into a shell. |
+| `guard_compound.py` | through `guard_bash` | One lexer and a table of checks. Splits a compound command and checks each part against the ask and deny rules. Denies a download piped into a shell. Denies a command from the Bash tool that it cannot parse, and asks for one from the PowerShell tool. Asks for a forced branch delete and for a git command that skips the Git hooks, in each spelling that git accepts, and when `uv`, `uvx` or `pipx` starts `hf` with a command that an ask rule lists. |
 | `guard_private_terms.py` | PreToolUse, file tools | Blocks a term from your own list when written into lessons, Claude memory or a `dotfiles` repo |
-| `guard_loop.py` | PreToolUse, file tools and Bash | Acts only while a loop runs in the worktree. See [loop-engineering.md](loop-engineering.md) section 13. |
 | `guard_live_checkout.py` | through `guard_bash` | Off until you list a clone in `~/.config/claude/live-checkout.txt` |
-| `guard_egm.py` | PreToolUse, Skill and Agent | Acts only when an EGM plugin is installed |
 
-The advisory hooks (`coach_prompt`, `churn_watch`, `after_python_edit`, `graphify_hint`, `notify`) and the opt-in Stop hooks (`test_gate`, `lesson_gate`) start with `py.sh --advisory`, or exit at once without their switch file. They never block your prompts. Each Stop hook steps aside while a loop of the session runs.
+The advisory hooks (`after_python_edit`, `notify`, the weekly report of the deny log) and the opt-in Stop hooks (`test_gate`, `lesson_gate`) start with `py.sh --advisory`, or exit at once without their switch file. They never block your prompts.
+
+**Safe git in hooks.** A hook runs git outside the sandbox, in the folder of the call. A repo config there can name commands that git runs even to read. Each git call of a hook switches these off: the file system monitor, Git hooks, the signature program, filter, textconv, diff and merge drivers, git in submodules, and the lazy fetch of a partial clone. The code is `claude/hooks/_git.py`. The shell hooks also start Python isolated, so a `json.py` in the project folder is not loaded. Two limits:
+
+- A change inside the work tree of a submodule does not start `test_gate` or `lesson_gate`.
+- In a repo with its own `git lfs install --local`, that filter is off for the reads of a hook.
+
+**Deny log.** Each block, deny or ask of a guard adds one line: date, hook, guard, kind, session id, check name. It never holds a path, a command or the reason text, because those can name a secret. The code is `claude/hooks/_deny_log.py`. At session start it shows you (not Claude) the report of the last 7 days, at most once in 7 days. A failed write never changes the decision of a guard. Nothing is written in an eval run (`EVAL_RUN`), or without `CLAUDE_PLUGIN_DATA`, which Claude Code sets for plugin hooks.
+
+The log is `deny-log.tsv` in `~/.claude/plugins/data/safe-lean-dotfiles-public/` (Windows: `%USERPROFILE%\.claude\plugins\data\safe-lean-dotfiles-public\`). To print the report:
+
+| OS | Command, from the root of your clone |
+|---|---|
+| macOS, Linux | `python3 claude/hooks/_deny_log.py report` |
+| Windows | `py -3 claude\hooks\_deny_log.py report` |
+
+The report covers the last 30 days. `--days N` changes that, and `--log FILE` reads another log file.
+
+**Old hook names.** Six scripts of removed hooks stay as empty files for one release: `guard_loop.py`, `loop_hook.py`, `graphify_hint.sh`, `churn_watch.py`, `coach_prompt.py`, `guard_egm.py`. A session that was open during the update still calls them. Without the file, the hook would exit 2 and block that session.
 
 The `guard_compound` check is not a security boundary. The sandbox and the network allowlist are the real control. A form is covered only if a test in `tests/test_guard_compound.py` covers it.
 
-Change a hook: write the test first, run `uv run --no-project --with pytest pytest -q tests`, raise `version` in `claude/.claude-plugin/plugin.json`, add a section to `CHANGELOG.md`, then run `claude plugin update safe-lean@dotfiles-public`. Claude Code copies a plugin once for each version. New hook entries load in the next session. Where `claude plugin list` shows that the plugin is read from your clone, the working tree runs, and a changed hook script runs at the next call.
+Change a hook: write the test first, run `uv run --no-project --with pytest --with pytest-xdist pytest -q -n auto --dist worksteal tests`, raise `version` in `claude/.claude-plugin/plugin.json`, add a section to `CHANGELOG.md`, then run `claude plugin update safe-lean@dotfiles-public`. Claude Code copies a plugin once for each version. New hook entries load in the next session. Where `claude plugin list` shows that the plugin is read from your clone, the working tree runs, and a changed hook script runs at the next call.
 
 ## 4. Permissions (`settings.base.json`)
 
 The full lists are in `claude/settings.base.json`. This is the shape of each one.
 
 - **allow**: nothing in the base file. The sandbox file adds read-only git commands, `ls`, `uv run pytest` and `ruff check` (macOS and Linux only).
-- **ask**: pushes, PR and MR creation, deletes (`rm`, `Remove-Item`, `git branch -d`, `git clean`, `git reset --hard`), writes through `gh` and `glab`, `gh pr checkout`, `gh repo sync` and `glab mr checkout` (they rewrite a checkout), installs (`brew`, `apt`, `winget`, `choco`, `scoop`, `uv tool install`, `npx`), plugin changes (`claude plugin enable|disable|install|uninstall|update`), the Hugging Face commands that publish or cost money, publishing an artifact, and the Gmail, Drive and Calendar connectors.
-- **deny**: reading and editing credentials (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.azure`, `~/.kube`, git credentials, `.netrc`, `.npmrc`, Claude's own credentials, the Windows credential folders, `.env` in any folder), editing `.git/config` and `.git/hooks/` (in the current project and below `~/git`), `sudo`, `rm -rf /` and `rm -rf ~`, printing a `gh` or `glab` token, `npm` with `-g`, `npx --yes`, and the Hugging Face login and install script. `disableBypassPermissionsMode` turns off `--dangerously-skip-permissions`.
+- **ask**: pushes, PR and MR creation, deletes (`rm`, `Remove-Item`, `git branch -d`, `git clean`, `git reset --hard`), writes through `gh` and `glab`, `gh pr checkout`, `gh repo sync` and `glab mr checkout` (they rewrite a checkout), installs (`brew`, `apt`, `winget`, `choco`, `scoop`, `uv tool install`, `npx`, `cargo install`), a crate release or login (`cargo publish`, `login`, `yank`, `owner`), plugin changes (`claude plugin enable|disable|install|uninstall|update`), the Hugging Face commands that publish or cost money, publishing an artifact, and the Gmail, Drive and Calendar connectors.
+- **deny**: reading and editing credentials (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.azure`, `~/.kube`, git credentials, `.netrc`, `.npmrc`, Claude's own credentials, the cargo login files (`~/.cargo/credentials.toml`, `~/.cargo/credentials`), the Windows credential folders, `.env` in any folder), editing `.git/config` and `.git/hooks/` (in the current project and below `~/git`), editing the Rust toolchain (`~/.cargo/config.toml`, `~/.cargo/bin/`, `~/.rustup/`), `sudo`, `rm -rf /` and `rm -rf ~`, printing a `gh` or `glab` token, `npm` with `-g`, `npx --yes`, and the Hugging Face login and install script. `disableBypassPermissionsMode` turns off `--dangerously-skip-permissions`.
 - **env**: `PYTHONUTF8=1`, `CLAUDE_CODE_SUBAGENT_MODEL=sonnet`, `DISABLE_ERROR_REPORTING=1`.
 - `enableAllProjectMcpServers` is `false`, so a cloned repo cannot approve its own `.mcp.json` servers. `cleanupPeriodDays` is 90, so `/token-report` sees more than the default period.
 - `blockReadsOutsideWorkingDirectories` is `true`. Use `/add-dir <folder>` to add a folder for one session.
+
+These rules are strict on purpose. Native Windows has no sandbox, so the ask rules and the guards are the protection there (decision D32).
 
 Avoid broad allow rules such as `Bash(bash *)` or `Bash(cd *)` in your own settings: they bypass the prompts.
 
 ## 5. The sandbox (macOS, Linux and WSL2)
 
-Native Windows has no sandbox. There, every command asks in default mode, and the guards are the main protection. WSL2 has the sandbox: install Claude Code inside WSL2 to use it. The loop engine needs it.
+Native Windows has no sandbox. There, every command asks in default mode, and the guards are the main protection. WSL2 has the sandbox: install Claude Code inside WSL2 to use it.
 
-`claude/settings.sandbox.json` turns the sandbox on with `failIfUnavailable`, so on Linux you need `bubblewrap` and `socat` (`sudo apt install bubblewrap socat`). Network: `allowedDomains` lists GitHub, GitLab, PyPI and `ghcr.io`. In auto mode, the classifier can still approve another host. `/sandbox` shows the live state.
+`claude/settings.sandbox.json` turns the sandbox on with `failIfUnavailable`, so on Linux you need `bubblewrap` and `socat` (`sudo apt install bubblewrap socat`). Network: `allowedDomains` lists GitHub, GitLab, PyPI and `ghcr.io`. It does not list crates.io, and the sandbox cannot write the cargo caches. The sandbox also hides the cargo login files and `CARGO_REGISTRY_TOKEN`. So a command that downloads crates asks first: sandboxed code could else change a crate source that a later build outside the sandbox compiles. In auto mode, the classifier can still approve another host. `/sandbox` shows the live state.
+
+What can leave the sandbox, and what to check:
+
+| Way out | What limits it | What you do |
+|---|---|---|
+| The file tools are not sandboxed. A write to `.git/hooks/` or `.git/config` (for example `core.fsmonitor`) makes a later git run code. | Deny rules below `~/git` and in the current project. `repo_setup.py protect` adds them for a repo elsewhere. | Run `/setup-repo` in a repo outside `~/git`. The hooks of submodules (`.git/modules/`) and bare repos are not covered. |
+| `excludedCommands` (`gh`, `glab`, `forge.sh`) run outside the sandbox. A script can call git or one of them. | The ask rules and the prompt for a command outside the sandbox | Review before each merge |
+| Code that Claude wrote runs outside the sandbox when you approve a commit or a push (Git hooks, pre-commit), or when `test_gate` runs | The prompt | Read the diff before you approve |
+| The rest of the shared `.git/` stays writable, because worktrees need it | No PR review sees a change there | Review before each merge and pull |
 
 Sandbox gotchas:
 
@@ -105,20 +133,21 @@ Never fix a TLS error with a CA variable in `env`, `--trusted-host` or an `exclu
 
 ## 6. Plugins
 
-The marketplace `dotfiles-public` (the folder `claude/`) lists six plugins. `install.py` installs only `safe-lean`. The others are optional: install one with `claude plugin install <name>@dotfiles-public`.
+The marketplace `dotfiles-public` (the folder `claude/`) lists five plugins. `install.py` installs only `safe-lean`. The others are optional: install one with `claude plugin install <name>@dotfiles-public`.
 
 | Plugin | Where | Source and license |
 |---|---|---|
 | `safe-lean` | `claude/` | This repo |
 | `writing-skills` | `claude/plugins/writing-skills/` | This repo |
 | `anthropic-skills` | `claude/plugins/anthropic-skills/` | Anthropic, Apache 2.0, unmodified |
-| `addy-picks` | `claude/plugins/addy-picks/` | One skill from a third-party repo, MIT, edited |
 | `ecc-picks` | `claude/plugins/ecc-picks/` | One skill from a third-party repo, MIT |
 | `hf-picks` | `claude/plugins/hf-picks/` | One skill from Hugging Face, Apache 2.0 |
 
+`safe-lean` also has one agent, `second-opinion` (`claude/agents/`): a read-only review of one plan, decision or failure. The [user guide](../GUIDE.md), section 8, says when Claude starts it.
+
 Before you install a third-party plugin, read its `hooks/` and scripts. `claude/plugin-hooks.lock` holds a sha256 of the hook and MCP config of each third-party plugin that you reviewed, and `claude/plugin_lock.py` checks it. Each plugin folder has a README with the pinned version and the update steps.
 
-Each installed plugin adds its skill descriptions to every session. Leave a plugin that you do not use uninstalled or disabled; `coach_prompt` hints when a disabled plugin fits your prompt. Enable one for one repo: `claude plugin enable <name>@dotfiles-public --scope local`.
+Each installed plugin adds its skill descriptions to every session. Leave a plugin that you do not use uninstalled or disabled. Enable one for one repo: `claude plugin enable <name>@dotfiles-public --scope local`.
 
 ## 7. Manual steps (once per machine)
 
@@ -126,13 +155,12 @@ Each installed plugin adds its skill descriptions to every session. Leave a plug
 2. **Signed commits (optional).** Make a key (`ssh-keygen -t ed25519`), add it to your host as a signing key, then run `git config --global gpg.format ssh`, `git config --global user.signingkey <path to the .pub file>` and `git config --global commit.gpgsign true`.
 3. **Private terms (optional).** Write one term per line in `~/.config/claude/private-terms.txt` (Windows: `%USERPROFILE%\.config\claude\private-terms.txt`). Keep this file out of every repo.
 4. **Opt-in hooks (optional).** Create `~/.config/claude/test-gate` or `~/.config/claude/lesson-gate` (an empty file) to turn on `test_gate` or `lesson_gate`.
-5. **Loop profiles (optional).** Write rules in `~/.config/claude/loop-profiles.local.json` for the repos that you accept the personal loop rules for.
 
 ## 8. Check that it works
 
 ```
 claude plugin list                                        # safe-lean is enabled
-uv run --no-project --with pytest pytest -q tests         # all pass
+uv run --no-project --with pytest --with pytest-xdist pytest -q -n auto --dist worksteal tests   # all pass
 ```
 
 In a new Claude Code session:
@@ -146,7 +174,7 @@ In a new Claude Code session:
 
 | I want to | Do this |
 |---|---|
-| Start a project | `/new-project` in Claude |
+| Start a project (Python or Rust) | `/new-project` in Claude |
 | Start a repo for Claude | `/setup-repo` in Claude |
 | Add a package to a project | `uv add <name>` (never pip) |
 | Add a tool to my machine | `python3 install.py pkg add <name>`, then `pkg keep <name>` to keep it |

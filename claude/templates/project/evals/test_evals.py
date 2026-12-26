@@ -49,7 +49,7 @@ def llm_judge(output: str, criteria: str) -> bool:
 
     response = anthropic.Anthropic().beta.messages.create(
         model=judge_model(),
-        max_tokens=2048,
+        max_tokens=16000,  # thinking counts toward this limit
         output_config={"effort": "low"},
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
@@ -64,6 +64,10 @@ def llm_judge(output: str, criteria: str) -> bool:
     if response.stop_reason == "refusal":
         return False
     text = "".join(block.text for block in response.content if block.type == "text")
+    if response.stop_reason == "max_tokens" or not text.strip():
+        raise RuntimeError(
+            f"the judge gave no verdict (stop_reason: {response.stop_reason})"
+        )
     return text.strip().splitlines()[-1].strip().upper() == "PASS"
 
 

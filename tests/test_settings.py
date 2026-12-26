@@ -199,3 +199,34 @@ def test_only_the_plugin_copy_of_forge_runs_outside_the_sandbox():
     # A forge.sh from a cloned repo stays in the sandbox
     assert not excluded("bash ./x/forge.sh kind")
     assert not excluded("bash /tmp/evil/forge.sh pr-create")
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "Read(~/.cargo/credentials.toml)",
+        "Read(~/.cargo/credentials)",
+        "Edit(~/.cargo/credentials.toml)",
+        "Edit(~/.cargo/credentials)",
+        "Edit(~/.cargo/config.toml)",
+        "Edit(~/.cargo/bin/**)",
+        "Edit(~/.rustup/**)",
+    ],
+)
+def test_cargo_secrets_and_programs_are_protected(rule):
+    assert rule in rules(BASE, "deny")
+
+
+@pytest.mark.parametrize("sub", ["install", "publish", "login", "yank", "owner"])
+def test_cargo_commands_that_install_or_publish_ask(sub):
+    assert f"Bash(cargo {sub}*)" in rules(BASE, "ask")
+
+
+def test_cargo_token_is_hidden_from_sandboxed_commands():
+    box = SANDBOX["sandbox"]
+    for path in ("~/.cargo/credentials.toml", "~/.cargo/credentials"):
+        assert path in box["filesystem"]["denyWrite"]
+        assert {"path": path, "mode": "deny"} in box["credentials"]["files"]
+    assert {"name": "CARGO_REGISTRY_TOKEN", "mode": "deny"} in box["credentials"][
+        "envVars"
+    ]
