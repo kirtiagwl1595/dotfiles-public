@@ -48,3 +48,21 @@ def test_benchmark_record_is_an_empty_template():
         assert f"**{item}**" in text or f"- {item}:" in text
     assert not re.search(r"\d+(\.\d+)?\s*%|\bp95\s*=", text), "holds a result"
     assert "<" in text
+
+
+# Every session of every user loads these files: each byte costs tokens. Trim, or raise on purpose.
+SHARED_RULES_CAP = 6000
+
+
+def test_the_shared_rules_stay_short():
+    total = sum(
+        len((CLAUDE / n).read_bytes()) for n in ("CLAUDE.md", "CLAUDE.style.md")
+    )
+    assert total <= SHARED_RULES_CAP, f"{total} bytes > {SHARED_RULES_CAP}"
+
+
+def test_an_agent_that_the_shared_rules_start_is_in_the_plugin():
+    agents = re.findall(r"`safe-lean:([a-z-]+)` agent", read("CLAUDE.md"))
+    assert agents
+    missing = [a for a in agents if not (CLAUDE / "agents" / f"{a}.md").is_file()]
+    assert not missing

@@ -46,8 +46,15 @@ else
   echo "  ✓ updated: $(git log --oneline -1)"
   git log --oneline "$before..$after" | sed 's/^/      /'
   if git remote get-url origin >/dev/null 2>&1; then
-    GIT_TERMINAL_PROMPT=0 git push -q origin main 2>/dev/null && echo "  ✓ pushed main to origin" \
-      || echo "  ! push to origin failed (VPN or login?); run: git -C $DOT push origin main"
+    # Show git's own reason: a failed pre-push check, a login or the network each need a different fix
+    if push_out=$(GIT_TERMINAL_PROMPT=0 git push -q origin main 2>&1); then echo "  ✓ pushed main to origin"
+    else
+      echo "  ! push to origin failed; the last lines of its output:"
+      lines=$(wc -l <<<"$push_out")
+      (( lines > 15 )) && echo "      … $((lines - 15)) earlier lines not shown"
+      tail -n 15 <<<"$push_out" | sed 's/^/      /'
+      echo "  → fix that, then run: git -C $DOT push origin main"
+    fi
   fi
   echo "  → restart Claude Code to load the new rules, hooks and skills"
   # shellcheck disable=SC2086 # SETUP_FILES is a list of paths without spaces

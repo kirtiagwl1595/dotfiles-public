@@ -41,6 +41,8 @@
         "~/.kube",
         "~/.docker/config.json",
         "~/.pypirc",
+        "~/.cargo/credentials.toml",
+        "~/.cargo/credentials",
         "~/.config/gh",
         "~/.config/glab-cli",
         "~/.git-credentials",
@@ -56,6 +58,8 @@
         { "path": "~/.git-credentials", "mode": "deny" },
         { "path": "~/.netrc", "mode": "deny" },
         { "path": "~/.npmrc", "mode": "deny" },
+        { "path": "~/.cargo/credentials.toml", "mode": "deny" },
+        { "path": "~/.cargo/credentials", "mode": "deny" },
         { "path": "~/.config/gh/hosts.yml", "mode": "deny" },
         { "path": "~/.claude/.credentials.json", "mode": "deny" },
         { "path": "~/.claude.json", "mode": "deny" },
@@ -69,6 +73,7 @@
         { "name": "ANTHROPIC_API_KEY", "mode": "deny" },
         { "name": "AWS_ACCESS_KEY_ID", "mode": "deny" },
         { "name": "AWS_SECRET_ACCESS_KEY", "mode": "deny" },
+        { "name": "CARGO_REGISTRY_TOKEN", "mode": "deny" },
         { "name": "HF_TOKEN", "mode": "deny" },
         { "name": "HUGGING_FACE_HUB_TOKEN", "mode": "deny" }
       ]

@@ -179,3 +179,54 @@ def test_the_powershell_profile_loads_with_none_of_the_tools(tmp_path):
         env={**os.environ, "PATH": str(empty) + os.pathsep + "/usr/bin:/bin"},
     )
     assert "loaded" in p.stdout, p.stdout + p.stderr
+
+
+@POSIX_ONLY
+@pytest.mark.skipif(not ZSH, reason="no zsh here")
+@pytest.mark.parametrize(
+    "args, code, scaffold",
+    [
+        ("app", 0, "python ."),
+        ("app --private", 0, "python . --private"),
+        ("--private", 2, None),
+        ("app --privat", 2, None),
+    ],
+)
+def test_newproj_adds_the_project_files_and_refuses_bad_arguments(
+    tmp_path, args, code, scaffold
+):
+    log, stubs = tmp_path / "calls.log", tmp_path / "bin"
+    stubs.mkdir()
+    for tool in ("uv", "python3"):
+        (stubs / tool).write_text(
+            f'#!/bin/sh\necho "{tool} $*" >> {log}\n', encoding="utf-8"
+        )
+        (stubs / tool).chmod(0o755)
+    (tmp_path / "claude" / "templates").mkdir(parents=True)
+    (tmp_path / "claude" / "templates" / "pyproject-pytest.toml").write_text(
+        "", encoding="utf-8"
+    )
+    fn = re.search(
+        r"^newproj\(\) \{.*?^\}",
+        (SHELL / "zsh" / ".zshrc").read_text(encoding="utf-8"),
+        re.MULTILINE | re.DOTALL,
+    )
+    env = {
+        "PATH": f"{stubs}:/usr/bin:/bin",
+        "HOME": str(tmp_path),
+        "DOTFILES": str(tmp_path),
+    }
+    p = subprocess.run(
+        [ZSH, "-fc", f"{fn.group(0)}\nnewproj {args}"],
+        env=env,
+        cwd=tmp_path,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert p.returncode == code, p.stderr
+    calls = log.read_text(encoding="utf-8") if log.exists() else ""
+    if scaffold:
+        assert f"python3 {tmp_path}/claude/scaffold.py {scaffold}\n" in calls
+    else:
+        assert "usage" in p.stderr and not calls and not (tmp_path / "app").exists()

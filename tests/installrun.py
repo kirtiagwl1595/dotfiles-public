@@ -5,6 +5,7 @@ manager is a stub that only logs its command line to $FAKE_LOG.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 
@@ -105,3 +106,13 @@ def left_over(home):
         if x not in own and not (x + "/").startswith(SHIM_CACHE + "/"):
             found.append(x)
     return sorted(found)
+
+
+def clone(tmp_path):
+    """A copy of what install.py needs, so that a test can change the plugin or the rules."""
+    repo = tmp_path / "clone"
+    skip = shutil.ignore_patterns("__pycache__")
+    shutil.copytree(ROOT / "claude", repo / "claude", ignore=skip)
+    shutil.copytree(ROOT / "packages", repo / "packages", ignore=skip)
+    shutil.copyfile(INSTALL, repo / "install.py")
+    return repo

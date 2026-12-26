@@ -22,6 +22,8 @@ asks, then installs it (winget, brew, apt-get, or the Claude Code installer). It
 your git name, email, signing key or credential helper. Before it changes a file, it saves a
 copy as <file>.bak. To undo, put the .bak files back.
 
+A plugin that this setup no longer ships, and that is still installed: it asks, then uninstalls it.
+
 Packages: it asks for a profile (a numbered menu; the default is to skip), then asks for each
 group of packages. brew, apt-get and winget only run after your yes. With no terminal (stdin
 closed), every question gets its default, No. --check lists the plan and installs nothing.
@@ -32,6 +34,7 @@ import fnmatch
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -50,6 +53,9 @@ import pkgs
 SYSTEM = platform.system()  # Darwin, Linux or Windows
 WINDOWS = SYSTEM == "Windows"
 MARKETPLACE, PLUGIN = "dotfiles-public", "safe-lean"
+# Plugins an older version of this setup offered and no longer ships. Only these exact names are
+# removed: a plugin you added from another marketplace is yours.
+RETIRED_PLUGINS = (f"addy-picks@{MARKETPLACE}",)
 SAFE_MODES = {"default", "plan"}
 CLAUDE_SETUP = "https://docs.claude.com/en/docs/claude-code/setup"
 
@@ -378,7 +384,7 @@ def save(report, path, new_text, what):
 
 
 def setup_rules(report):
-    print("Rules (~/.claude/CLAUDE.md)")
+    print("Rules (~/.claude/CLAUDE.md, ~/.claude/rules)")
     target = Path.home() / ".claude" / "CLAUDE.md"
     text = target.read_text(encoding="utf-8") if target.exists() else ""
     imports = [
@@ -387,6 +393,9 @@ def setup_rules(report):
     missing = [line for line in imports if line not in text.splitlines()]
     new = "\n".join(missing) + "\n" + ("\n" + text if text else "") if missing else text
     save(report, target, new, "imports the shared rules and the writing style")
+    # Path-scoped rules load only from ~/.claude/rules: an @import would load them in every session
+    for src in sorted((CLAUDE_SRC / "rules").glob("*.md")):
+        place(report, src, Path.home() / ".claude" / "rules" / src.name, add=True)
 
 
 # ── settings ────────────────────────────────────────────────────────────────
@@ -623,6 +632,32 @@ def setup_plugin(report):
             else:
                 report.line("changed", "claude " + " ".join(cmd))
     update_plugin(report, exe)
+    retire_plugins(report, exe)
+
+
+def retire_plugins(report, exe):
+    """Offer to uninstall each retired plugin that is still installed (its folder may be gone)."""
+    code, out = claude_cli(exe, "plugin", "list")
+    if code:
+        return
+    for name in RETIRED_PLUGINS:
+        # The whole name: my-<name> or <name>-fork is another plugin
+        if not re.search(rf"(?<![\w.@-]){re.escape(name)}(?![\w.@-])", out):
+            continue
+        cmd = ("plugin", "uninstall", name)
+        text = "claude " + " ".join(cmd)
+        if report.check:
+            report.line(
+                "retired", f"{name} is no longer shipped. Would ask to run: {text}"
+            )
+        elif not ask(f"{name} is no longer shipped.", f"Run {text} ?"):
+            report.line("kept", f"{name}. Later: {text}")
+        else:
+            code, result = claude_cli(exe, *cmd)
+            if code:  # optional cleanup: the rest of the install stays good
+                report.line("failed", f"{text}: {result.strip()[:300]}")
+            else:
+                report.line("changed", f"{text}. Restart Claude Code.")
 
 
 def plugin_version():
@@ -790,18 +825,21 @@ def same_as(src, dst):
     return dst.is_symlink() and dst.resolve() == src.resolve()
 
 
-def place(report, src, dst):
+def place(report, src, dst, add=False):
+    """Link (Windows: copy) src to dst. add=True: a missing dst needs no question; yours does."""
     shown, what = home_form(dst), "copy" if WINDOWS else "link"
     if same_as(src, dst):
         report.line("ok", f"{shown} is a {what} of {src.relative_to(ROOT).as_posix()}")
         return
     exists = dst.exists() or dst.is_symlink()
+    asks = exists or not add
     if report.check:
-        report.line("would", f"ask to put a {what} of {src.name} at {shown}")
+        verb = "ask to put" if asks else "put"
+        report.line("would", f"{verb} a {what} of {src.name} at {shown}")
         return
     state = f"{shown} exists." if exists else f"{shown} is missing."
     saved = f" The old file is saved as {shown}.bak." if exists else ""
-    if not ask(state, f"Put a {what} of {src.name} there?{saved}"):
+    if asks and not ask(state, f"Put a {what} of {src.name} there?{saved}"):
         report.line("kept", shown)
         return
     try:

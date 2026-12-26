@@ -54,6 +54,10 @@
       {"name": "tealdeer", "brew": "tealdeer", "apt": "tealdeer", "winget": "dbrgn.tealdeer", "desc": "tldr: short command examples"},
       {"name": "age", "brew": "age", "apt": "age", "winget": "FiloSottile.age", "desc": "file encryption (scripts/backup-home.sh uses it)"}
     ]},
+    "rust": {"title": "Rust toolchain (claude/rules/rust.md)", "packages": [
+      {"name": "rustup", "brew": "rustup", "apt": null, "winget": "Rustlang.Rustup", "desc": "Rust toolchain installer; then run: rustup default stable", "note": "apt: only in new releases; use https://rustup.rs"},
+      {"name": "cargo-audit", "brew": "cargo-audit", "apt": null, "winget": null, "desc": "known vulnerabilities in Cargo.lock", "note": "apt and winget: install with cargo install cargo-audit"}
+    ]},
     "apps": {"title": "Desktop apps", "packages": [
       {"name": "iterm2", "brew": "cask:iterm2", "apt": null, "winget": null, "desc": "terminal for macOS", "note": "macOS only; Windows has Windows Terminal, Linux has its own terminal"},
       {"name": "visual-studio-code", "brew": "cask:visual-studio-code", "apt": null, "winget": "Microsoft.VisualStudioCode", "desc": "code editor", "note": "apt: needs the Microsoft repository; see code.visualstudio.com"},
@@ -69,7 +73,7 @@
   "profiles": {
     "minimal": {"description": "Git, GitHub CLI, uv, starship, jq", "groups": ["essentials"]},
     "developer": {"description": "Minimal plus shell tools, Git helpers, data utilities and a font", "extends": "minimal", "groups": ["core-cli", "shell", "dev-checks", "data-utils", "fonts"]},
-    "full": {"description": "Developer plus everyday tools and desktop apps", "extends": "developer", "groups": ["utilities", "apps"]},
+    "full": {"description": "Developer plus everyday tools and desktop apps", "extends": "developer", "groups": ["utilities", "rust", "apps"]},
     "work": {"description": "Developer plus tools for a work laptop", "extends": "developer", "groups": ["work-extras"]}
   }
 }
