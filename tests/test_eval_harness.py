@@ -159,3 +159,17 @@ def test_operate_notes_accepts_every_signal_the_skill_asks_for():
     grader = read(FEATURE / "graders/operate-notes.md")
     for kind in [*re.split(r", | or ", m.group(1)), "who sees it", "rollback"]:
         assert kind in grader, f"operate-notes does not accept {kind!r}"
+
+
+def test_a_plan_case_gets_the_text_of_the_plan_rules_skill(tmp_path):
+    """The case reads PLAN-RULES.md. Without that file it would grade Claude with no rules."""
+    cases = sorted((CLAUDE / "evals").glob("plan-*/scaffold.sh"))
+    assert cases
+    for case in cases:
+        folder = tmp_path / case.parent.name
+        folder.mkdir()
+        subprocess.run([BASH, str(case)], cwd=folder, check=True)
+        rules = read(CLAUDE / "skills/plan-rules/SKILL.md")
+        assert read(folder / "PLAN-RULES.md") == rules
+        assert "PLAN-RULES.md" in read(case.parent / "prompt.md")
+        assert (folder / "PLAN.md").is_file()

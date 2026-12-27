@@ -175,7 +175,7 @@ def test_gate_prefers_the_repos_own_venv(project, tmp_path_factory, has_pytest):
     name = "Scripts/python.exe" if os.name == "nt" else "bin/python"
     stub = project / ".venv" / name
     stub.parent.mkdir(parents=True)
-    probe = "exit 0" if has_pytest else 'case "$1" in -c) exit 1;; esac; exit 0'
+    probe = "exit 0" if has_pytest else 'case "$*" in *" -c "*) exit 1;; esac; exit 0'
     stub.write_bytes(f'#!/bin/sh\necho "$@" >>"{log.as_posix()}"\n{probe}\n'.encode())
     stub.chmod(0o755)
     # A failing test: the real runner blocks, the stub passes
@@ -363,7 +363,7 @@ def test_pyrun_strips_crlf_and_keeps_the_exit_status(tmp_path):
     # Windows Python prints CRLF; a stub python3 does the same here
     stub = tmp_path / "python3"
     stub.write_bytes(
-        b'#!/bin/sh\n[ "$1" = -c ] && case "$2" in *version_info*) exit 0;; esac\n'
+        b'#!/bin/sh\ncase "$*" in *version_info*) exit 0;; esac\n'
         b'printf "True\\r\\n"; exit 3\n'
     )
     stub.chmod(0o755)

@@ -12,11 +12,11 @@ This repo adds:
 - **Safe settings**: in default mode, Claude asks before every command outside the sandbox. Bypass mode is off. Auto mode is available with shift+tab; each session starts in default mode.
 - **Token rules**: short answers in a plain writing style (ASD-STE100), and rules that cut token use.
 - **Git defaults**: `main` as the first branch, rebase on pull, prune on fetch, a global ignore file for secrets.
-- **Skills** in the same plugin: `setup-repo`, `new-project`, `staff-engineer`, `token-report`, `rdf-check`. See "Skills".
+- **Skills** in the same plugin: `setup-repo`, `new-project`, `staff-engineer`, `token-report`, `rdf-check`, `plan-rules`. See "Skills".
 - **A second opinion**: a read-only agent that reviews a plan or a risky decision.
 - **One rules file for every AI tool**: new projects keep their rules in `AGENTS.md`.
 - **A deny log**: one local line for each block or prompt of a guard, with a weekly report.
-- **Optional plugins**: `writing-skills`, `anthropic-skills` (docx, pdf, pptx, xlsx, skill-creator) and 2 picked third-party skills. See "Optional plugins".
+- **Optional plugins**: `writing-skills`, `anthropic-skills` (docx, pdf, pptx, xlsx, skill-creator) and 3 picked third-party skills. See "Optional plugins".
 - **Machine setup** (each step asks): packages from one list for `brew`, `apt` and `winget`, shell config (zsh, or a PowerShell profile on Windows), git `delta`, a status line. See "Packages and shell".
 
 What changed in each version: [CHANGELOG.md](CHANGELOG.md). The full user guide: [GUIDE.md](GUIDE.md) (HTML: `docs/build.sh` writes `docs/guide.html`). Setup notes and sandbox gotchas: [docs/SETUP.md](docs/SETUP.md). Design decisions: [docs/decisions.md](docs/decisions.md).
@@ -108,7 +108,7 @@ All guards run on every OS. They match paths in any case, with `\` or `/`, and w
 | `guard_compound` | Checks each part of a chain (`a && b`, `$(...)`, `bash -c`, `cmd /c`, `powershell -Command`) against the ask and deny rules. Denies a download piped into a shell (`curl x \| sh`, `irm x \| iex`). Denies a command from the Bash tool that it cannot parse; asks for one from the PowerShell tool. Asks for `powershell -EncodedCommand`, for a forced branch delete and for a git command that skips the Git hooks, in each spelling that git accepts. Asks when `uv`, `uvx` or `pipx` starts `hf` or `huggingface-cli` with a command that an ask rule lists. Outside the sandbox, denies a chain of steps that are not all allowed. |
 | `guard_pip` | `pip install`, `python -m pip install`, `py -m pip install`. Use `uv add`. |
 | `guard_main_branch` | `git commit`, `push`, `merge`, `rebase` and other history writes on `main`. Opt out per repo: `git config claude.allowMain true`. |
-| `guard_private_terms` | Writing a term from your own list into lessons, Claude memory or a `dotfiles` repo. Your list: `~/.config/claude/private-terms.txt`, one term per line; it never goes in a repo. No file: the guard does nothing. |
+| `guard_private_terms` | Writing a term from your own list into lessons, Claude memory or a `dotfiles` repo. Your list: `~/.config/claude/private-terms.txt`, one term per line; it never goes in a repo. No file: the guard does nothing. `install.py --check` shows how many terms it blocks. |
 
 Every guard starts through `claude/hooks/py.sh`. When it finds no working Python 3.9+, it blocks the tool call (exit 2). A guard that crashes denies the call. Each block, deny and ask adds one line to the local deny log, with no path and no command text (see [docs/SETUP.md](docs/SETUP.md), section 3).
 
@@ -151,6 +151,7 @@ Install one with `claude plugin install <name>@dotfiles-public`. Each one adds i
 | `anthropic-skills` | `docx`, `pdf`, `pptx`, `xlsx`, `skill-creator`, by Anthropic, unmodified | Apache 2.0 |
 | `ecc-picks` | `eval-harness` | MIT |
 | `hf-picks` | `hf-cli` (Hugging Face) | Apache 2.0 |
+| `ui-picks` | `unslop-ui` (removes filler and decoration from a web screen) | MIT |
 
 `anthropic-skills` is for Claude Code users who do not get these skills from claude.ai. To get Anthropic's updates directly instead:
 

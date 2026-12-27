@@ -46,7 +46,9 @@ if sys.version_info < (3, 9):  # noqa: UP036 - an old python3 must get a message
 ROOT = Path(__file__).resolve().parent
 CLAUDE_SRC = ROOT / "claude"
 sys.path.insert(0, str(CLAUDE_SRC))
+sys.path.insert(0, str(CLAUDE_SRC / "hooks"))
 sys.path.insert(0, str(ROOT / "packages"))
+import guard_private_terms
 import merge_settings
 import pkgs
 
@@ -418,7 +420,11 @@ def ours():
     base = load_json(CLAUDE_SRC / "settings.base.json")
     if WINDOWS:
         return base  # native Windows has no sandbox
-    return merge_settings.merge(base, load_json(CLAUDE_SRC / "settings.sandbox.json"))
+    box = load_json(CLAUDE_SRC / "settings.sandbox.json")
+    # Without it, git in the sandbox cannot read the ignore file, and `git add -A` can stage
+    # what it lists (for example a worktree)
+    box["sandbox"]["filesystem"]["allowRead"].append(ignore_file())
+    return merge_settings.merge(base, box)
 
 
 def allows_without_question(rule, excluded):
@@ -542,6 +548,31 @@ def setup_settings(report):
     save(report, target, json.dumps(merged, indent=2) + "\n", "holds the safe baseline")
 
 
+def check_terms(report):
+    """guard_private_terms gives no sign when its list blocks nothing. Never print a term."""
+    print("Private terms (guard_private_terms)")
+    path = Path(guard_private_terms.TERMS)
+    shown = home_form(path)
+    try:
+        path.read_text(encoding="utf-8")
+        blocked, _ = guard_private_terms.load_terms()
+    except FileNotFoundError:
+        report.line("ok", f"no list at {shown} (optional): the guard blocks nothing")
+    except (OSError, UnicodeDecodeError) as err:
+        report.line(
+            "warning", f"cannot read {shown} ({type(err).__name__}): the guard needs it"
+        )
+    else:
+        if blocked:
+            report.line("ok", f"{shown}: {len(blocked)} to block")
+        else:
+            report.line(
+                "warning",
+                f"{shown} has no term to block, so the guard blocks nothing. "
+                "Add one term per line (customer names, internal hosts).",
+            )
+
+
 # ── git ─────────────────────────────────────────────────────────────────────
 def git_config(*args):
     p = subprocess.run(
@@ -553,6 +584,12 @@ def git_config(*args):
         timeout=30,
     )
     return p.returncode, p.stdout.strip()
+
+
+def ignore_file():
+    """The global ignore file that git uses after this install: the user's own, else ours."""
+    current = git_config("--get", "core.excludesFile")[1] if shutil.which("git") else ""
+    return current or home_form(ROOT / "git" / "gitignore_global")
 
 
 def setup_git(report):
@@ -1099,6 +1136,7 @@ def main():
         setup_rules(report)
     if wanted("settings"):
         setup_settings(report)
+        check_terms(report)
     if wanted("git"):
         setup_git(report)
     if wanted("plugin") and not args.skip_plugin:

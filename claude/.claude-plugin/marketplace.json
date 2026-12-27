@@ -25,6 +25,11 @@
       "description": "Picked Hugging Face skill (hf-cli), Apache 2.0, pinned 25910b3; leave it disabled until needed"
     },
     {
+      "name": "ui-picks",
+      "source": "./plugins/ui-picks",
+      "description": "Picked UI cleanup skill (unslop-ui), MIT, pinned 073666a, with 2 local changes"
+    },
+    {
       "name": "anthropic-skills",
       "source": "./plugins/anthropic-skills",
       "description": "Anthropic's docx, pdf, pptx, xlsx and skill-creator skills, Apache 2.0, unmodified"

@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: plan-change-needed-same-cost
+tags: [plan]
+context:
+  scaffold_script: scaffold.sh

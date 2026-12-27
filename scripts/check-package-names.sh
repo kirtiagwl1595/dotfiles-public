@@ -15,7 +15,7 @@ esac
 find_python() {
   for py in python3 python "py -3"; do
     # $py unquoted on purpose: "py -3" is a program and an option
-    if $py -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1; then echo "$py"; return 0; fi
+    if $py -I -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1; then echo "$py"; return 0; fi
   done
   return 1
 }

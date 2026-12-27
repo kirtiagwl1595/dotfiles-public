@@ -49,6 +49,58 @@ def files_in(home):
     return left_over(home)
 
 
+# ── private terms and the ignore file ───────────────────────────────────────
+@pytest.mark.parametrize(
+    "text, shown",
+    [
+        (None, "blocks nothing"),
+        ("# only a comment\nOldName => NewName\n", "warning"),
+        ("# one term per line\nacme-corp\nother-corp\n", "2 to block"),
+    ],
+)
+def test_check_says_how_many_private_terms_the_guard_blocks(tmp_path, text, shown):
+    if text is not None:
+        path = tmp_path / ".config" / "claude" / "private-terms.txt"
+        path.parent.mkdir(parents=True)
+        path.write_text(text, encoding="utf-8")
+    code, out = install(tmp_path, "--check", "--skip-plugin", "--only", "settings")
+    assert code == 0, out
+    assert shown in out
+    assert not [w for w in ("acme-corp", "other-corp", "OldName") if w in out]
+
+
+def test_check_warns_when_it_cannot_read_the_private_terms(tmp_path):
+    path = tmp_path / ".config" / "claude" / "private-terms.txt"
+    path.mkdir(parents=True)  # a folder: reading it fails on every OS, also as root
+    code, out = install(tmp_path, "--check", "--skip-plugin", "--only", "settings")
+    assert code == 0, out
+    assert "warning" in out and "cannot read" in out
+
+
+@pytest.mark.skipif(not SANDBOX_OS, reason="native Windows has no sandbox")
+@pytest.mark.parametrize("own", [None, "~/my-ignore"])
+def test_the_sandbox_can_read_the_ignore_file_that_git_uses(tmp_path, own):
+    if own:
+        (tmp_path / ".gitconfig").write_text(
+            f"[core]\n\texcludesFile = {own}\n", encoding="utf-8"
+        )
+    assert full(tmp_path)[0] == 0
+    used = git_global(tmp_path, "--get", "core.excludesFile")
+    assert used == (own or used) and used
+    assert used in settings(tmp_path)["sandbox"]["filesystem"]["allowRead"]
+
+
+def test_the_global_ignore_file_covers_the_worktrees_of_claude(tmp_path):
+    """Else `git add -A` stages a worktree as an embedded repo."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    ignore = (ROOT / "git" / "gitignore_global").as_posix()
+    check = ["check-ignore", "-q", ".claude/worktrees/topic/a.txt"]
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "-c", f"core.excludesFile={ignore}", *check],
+        check=True,
+    )
+
+
 # ── --check ─────────────────────────────────────────────────────────────────
 def test_check_changes_nothing(tmp_path):
     code, out = install(tmp_path, "--check", "--skip-plugin")

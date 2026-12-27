@@ -25,7 +25,7 @@ shift
 case $script in *.sh) exec bash "$here/$script" "$@" ;; esac
 for py in python3 "py -3" python; do
   # $py unquoted on purpose: "py -3" is a program and an option
-  if $py -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1; then
+  if $py -I -c "import sys; sys.exit(sys.version_info < (3, 9))" >/dev/null 2>&1; then
     exec $py -B "$here/$script" "$@"
   fi
 done

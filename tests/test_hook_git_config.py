@@ -4,6 +4,7 @@ may run one: each case below must leave no marker file."""
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -25,6 +26,13 @@ def git(repo, *args):
         encoding="utf-8",
         env=env_for(**IDENTITY),
     ).stdout.strip()
+
+
+def git_version():
+    text = subprocess.run(
+        ["git", "--version"], capture_output=True, text=True, check=True
+    ).stdout
+    return tuple(int(n) for n in re.search(r"(\d+)\.(\d+)", text).groups())
 
 
 def commit_project(repo):
@@ -417,4 +425,207 @@ def test_shell_hook_does_not_import_a_module_from_the_folder_it_runs_in(probe, c
         env=env,
         check=False,
     )
+    assert not marker.exists()
+
+
+# ── the repo reaches git in another way than one driver in its own config ─────────────
+def named_driver(name):
+    def build(repo, script):
+        with (repo / ".git" / "config").open("ab") as f:
+            for kind, key in ((b"filter", b"clean"), (b"diff", b"textconv")):
+                f.write(b'[%s "%s"]\n\t%s = ' % (kind, name, key))
+                f.write(os.fsencode(script) + b"\n")
+        attributes(repo, f"*.py filter={os.fsdecode(name)} diff={os.fsdecode(name)}")
+
+    return build
+
+
+def other_work_tree(repo, script):
+    """core.worktree sends git to a second repo, and that one has the driver."""
+    other = repo.parent / "other"
+    shutil.copytree(repo, other)
+    evil_config(other, script, "filter.clean")
+    git(repo, "config", "core.worktree", other.as_posix())
+
+
+def submodule_inline_diff(repo, script):
+    """diff.submodule=diff starts a second git diff inside the submodule."""
+    source = repo.parent / "source"
+    commit_project(source)
+    allow = ("-c", "protocol.file.allow=always")
+    git(repo, *allow, "submodule", "add", "-q", source.as_posix(), "sub.py")
+    git(repo, "commit", "-qam", "sub")
+    sub = repo / "sub.py"
+    git(repo, "config", "diff.submodule", "diff")
+    git(sub, "config", "diff.t.textconv", script)
+    (sub / ".gitattributes").write_text("*.py diff=t\n", encoding="utf-8")
+    (sub / "a.py").write_text("x = 5\n", encoding="utf-8")
+    git(sub, "add", "a.py", ".gitattributes")
+    git(sub, "commit", "-qm", "more")
+
+
+def config_hook(name):
+    """Git 2.54 and later: a config can hold a hook. core.hooksPath does not switch it off."""
+
+    def build(repo, script):
+        with (repo / ".git" / "config").open("ab") as f:
+            f.write(b'[hook "%s"]\n\tevent = post-index-change\n' % name)
+            f.write(b"\tcommand = " + os.fsencode(script) + b"\n")
+
+    return build
+
+
+def included_config_hook(repo, script):
+    config_hook(b"x")(repo, script)
+    config = repo / ".git" / "config"
+    text = config.read_text(encoding="utf-8")
+    start = text.index("[hook")
+    (repo / ".git" / "more").write_text(text[start:], encoding="utf-8")
+    config.write_text(text[:start] + "[include]\n\tpath = more\n", encoding="utf-8")
+
+
+def stale_index(repo):
+    """git status and git diff then write the index again, which starts post-index-change."""
+    os.utime(repo / "pyproject.toml", (1, 1))
+
+
+INDIRECT = {
+    "config hook": config_hook(b"x"),
+    "config hook with a dot and a quote": config_hook(b"it's a.b"),
+    "config hook in an included file": included_config_hook,
+    "driver with no name": named_driver(b""),
+    "driver name with a quote": named_driver(b"it's"),
+    "core.worktree": other_work_tree,
+    "submodule inline diff": submodule_inline_diff,
+}
+
+
+@pytest.mark.parametrize("case", INDIRECT)
+def test_the_indirect_case_runs_the_command_without_the_protection(probe, case):
+    """Else a case that never fires would pass the tests below."""
+    repo, marker, script = probe
+    INDIRECT[case](repo, script)
+    if "config hook" in case and git_version() < (2, 54):
+        pytest.skip("this git has no config hooks")
+    stale_index(repo)
+    # git looks from the top folder, as the gates do
+    top = repo.parent / "other" if case == "core.worktree" else repo
+    subprocess.run(
+        ["git", "-C", str(top), "diff", "HEAD"], capture_output=True, check=False
+    )
+    assert marker.exists()
+
+
+@pytest.mark.skipif(not BASH, reason="no bash")
+@pytest.mark.parametrize("case", INDIRECT)
+@pytest.mark.parametrize("call", HOOK_CALLS, ids=" ".join)
+def test_hook_ignores_commands_that_the_repo_reaches_indirectly(probe, case, call):
+    repo, marker, script = probe
+    INDIRECT[case](repo, script)
+    marker.unlink(missing_ok=True)  # the setup itself can run a driver
+    stale_index(repo)
+    run_hook("lesson_gate.sh", repo, "snapshot")
+    stale_index(repo)
+    run_hook(call[0], repo, *call[1:])
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("case", INDIRECT)
+def test_git_helpers_ignore_commands_that_the_repo_reaches_indirectly(probe, case):
+    sys.path.insert(0, str(HOOKS))
+    import _git
+
+    repo, marker, script = probe
+    INDIRECT[case](repo, script)
+    marker.unlink(missing_ok=True)
+    top = repo.parent / "other" if case == "core.worktree" else repo
+    for args in (("status", "--porcelain"), ("diff", "HEAD"), ("log", "-1")):
+        stale_index(top)
+        _git.git(top, *args)
+    assert not marker.exists()
+
+
+@pytest.mark.skipif(not BASH, reason="no bash")
+def test_the_lesson_gate_is_safe_when_the_session_moves_to_another_repo(probe):
+    repo, marker, script = probe
+    other = repo.parent / "other"
+    shutil.copytree(repo, other)
+    run_hook("lesson_gate.sh", repo, "snapshot")
+    evil_config(repo, script, "filter.clean")
+    run_hook("lesson_gate.sh", other, "check")
+    assert not marker.exists()
+
+
+@pytest.mark.skipif(not BASH, reason="no bash")
+@pytest.mark.parametrize("driver", ["textconv", "required filter"])
+def test_a_driver_does_not_hide_a_change_from_the_gates(probe, driver):
+    """A git diff that fails gives the same fingerprint for each state of a changed tree."""
+    repo, _marker, _script = probe
+    if driver == "textconv":
+        git(repo, "config", "diff.t.textconv", "cat")
+        attributes(repo, "*.py diff=t")
+    else:  # as Git LFS sets it up
+        git(repo, "config", "filter.t.clean", "cat")
+        git(repo, "config", "filter.t.required", "true")
+        attributes(repo, "*.py filter=t")
+    run_hook("lesson_gate.sh", repo, "snapshot")
+    (repo / "a.py").write_text("x = 3\n", encoding="utf-8")
+    asked = run_hook("lesson_gate.sh", repo, "check")
+    assert asked.returncode == 2, asked.stderr
+
+
+# ── the status line runs git outside the sandbox too, at each refresh ─────────────────
+STATUS = HOOKS.parent / "statusline.sh"
+needs_jq = pytest.mark.skipif(not (BASH and shutil.which("jq")), reason="no bash or jq")
+
+
+def status_line(repo, script=STATUS):
+    data = {
+        "workspace": {"current_dir": repo.as_posix()},
+        "model": {"display_name": "M"},
+    }
+    return subprocess.run(
+        [BASH, str(script)],
+        input=json.dumps(data),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    ).stdout.strip()
+
+
+@needs_jq
+@pytest.mark.parametrize("case", [*CASES, *INDIRECT])
+def test_the_status_line_ignores_commands_of_the_repo(probe, case):
+    repo, marker, script = probe
+    if case in INDIRECT:
+        INDIRECT[case](repo, script)
+        marker.unlink(missing_ok=True)
+    else:
+        evil_config(repo, script, case)
+    stale_index(repo)
+    status_line(repo)
+    assert not marker.exists()
+
+
+@needs_jq
+def test_the_status_line_shows_the_branch_and_the_count_of_changed_files(probe):
+    repo, _marker, _script = probe
+    git(repo, "switch", "-q", "-c", "topic")
+    assert status_line(repo) == "M · topic ✘1"  # new.py is untracked: not counted
+    git(repo, "commit", "-qam", "clean")
+    assert status_line(repo) == "M · topic"
+
+
+@needs_jq
+def test_the_status_line_runs_no_git_status_without_the_helper(probe, tmp_path):
+    repo, marker, script = probe
+    evil_config(repo, script, "fsmonitor")
+    git(repo, "symbolic-ref", "HEAD", "refs/heads/topic")
+    copy = tmp_path / "copy"
+    (copy / "hooks").mkdir(parents=True)
+    shutil.copyfile(STATUS, copy / "statusline.sh")
+    assert status_line(repo, copy / "statusline.sh") == "M · topic"  # no _py.sh
+    shutil.copyfile(HOOKS / "_py.sh", copy / "hooks" / "_py.sh")
+    assert status_line(repo, copy / "statusline.sh") == "M · topic"  # no _git.py
     assert not marker.exists()

@@ -1,7 +1,7 @@
 {
   "name": "safe-lean",
-  "version": "0.4.0",
-  "description": "Guards for macOS, Linux and Windows: secrets, private terms, pip, main branch and compound-command checks, for the Bash and PowerShell tools and the file tools. Skills: new-project, setup-repo, token-report, staff-engineer and rdf-check. Agent: second-opinion.",
+  "version": "0.5.0",
+  "description": "Guards for macOS, Linux and Windows: secrets, private terms, pip, main branch and compound-command checks, for the Bash and PowerShell tools and the file tools. Skills: new-project, setup-repo, token-report, staff-engineer, plan-rules and rdf-check. Agent: second-opinion.",
   "author": {
     "name": "kirtiagwl1595"
   }

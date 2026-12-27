@@ -1,0 +1,8 @@
+{
+  "name": "ui-picks",
+  "version": "1.0.0",
+  "description": "The unslop-ui skill from felipebasurto/unslop-ui (commit 073666a, 2.0.0), MIT, with 2 local changes.",
+  "author": { "name": "Felipe Basurto; picked for dotfiles-public" },
+  "homepage": "https://github.com/felipebasurto/unslop-ui",
+  "license": "MIT"
+}

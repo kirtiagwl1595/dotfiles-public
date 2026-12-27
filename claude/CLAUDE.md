@@ -14,8 +14,10 @@ Imported by `install.py` at the top of `~/.claude/CLAUDE.md`. Put your own rules
 - Work out each number before you give it. For a maximum length, aim for about 70% of it, and never cut safety information to fit.
 
 ## Plans
-- Start the `safe-lean:second-opinion` agent (the user's standing request) before plan approval, when a failure returns after 2 fixes, and before a decision that is hard to undo.
+- Load the `safe-lean:plan-rules` skill before you write a plan or change one.
+- Start the `safe-lean:second-opinion` agent (the user's standing request) before plan approval, when a failure returns after 2 fixes, and before a decision that is hard to undo. Each plan gets one, also a docs-only plan.
 - Check each of its findings against the text before you act on it.
+- When the user approves a plan that changes files in a git repo, call `EnterWorktree` before the first edit, then `git switch -c feature/...`. Skip this in a worktree. If the plan builds on work that is not on the default branch of `origin`, ask first.
 
 ## When rules pull apart
 Order:

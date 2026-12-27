@@ -16,7 +16,7 @@ function Find-Python {
         $pre = @($candidate | Select-Object -Skip 1)
         if (-not (Get-Command $exe -ErrorAction SilentlyContinue)) { continue }
         try {
-            & $exe @pre -c 'import sys; sys.exit(sys.version_info < (3, 9))' *> $null
+            & $exe @pre -I -c 'import sys; sys.exit(sys.version_info < (3, 9))' *> $null
             if ($LASTEXITCODE -eq 0) { return , $candidate }
         } catch {
             continue

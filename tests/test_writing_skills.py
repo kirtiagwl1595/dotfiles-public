@@ -17,7 +17,7 @@ SKILLS = sorted(
     for skill in (plugin / "skills").iterdir()
     if not skill.name.startswith(".")
 )
-THIRD_PARTY = ("ecc-picks", "hf-picks")
+THIRD_PARTY = ("ecc-picks", "hf-picks", "ui-picks")
 
 
 def frontmatter(skill):
@@ -77,3 +77,12 @@ def test_third_party_picks_keep_their_licence_and_source(plugin):
     assert manifest["license"] and manifest["homepage"].startswith(
         "https://github.com/"
     )
+
+
+def test_the_ui_skill_keeps_its_local_changes_and_has_no_hook():
+    """An update from upstream overwrites them. The original edits at once."""
+    folder = PLUGINS / "ui-picks"
+    text = (folder / "skills/unslop-ui/SKILL.md").read_text(encoding="utf-8")
+    assert "Always show the plan first and wait for a yes" in text
+    assert len(frontmatter(folder / "skills/unslop-ui")["description"]) < 300
+    assert not (folder / "hooks").exists()

@@ -2,7 +2,8 @@
 # SessionStart (snapshot) + Stop (check): after real work, ask once for a lesson.
 # Off until you opt in: create ~/.config/claude/lesson-gate (an empty file is enough).
 # Real work = since the session started, the start root's content changed or got your own commits,
-# or a worktree of the same repo (where the session now is) has changes or your own commits.
+# or a worktree of the same repo has changes or your own commits: the one where the session now is,
+# or one added since the start (the session can leave it before Stop).
 # A tree that was already dirty at start does not count; .claude/lessons/ and .claude/worktrees/ are ignored.
 . "$(dirname "${BASH_SOURCE[0]}")/_py.sh"
 # A skill eval runs the plugin in a child session; its gates must not grade the skill.
@@ -21,9 +22,10 @@ print("\x1f".join(str(d.get(k) or "") for k in ("cwd", "session_id", "stop_hook_
 cd "$cwd" 2>/dev/null || exit 0
 safe_git "$PWD" || exit 0
 root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
-cd "$root" || exit 0
+safe_cd "$root" || exit 0 # core.worktree can name a folder of another repo, with its own drivers
 # A worktree shares the main checkout's .git; lessons live there (removing a worktree deletes its ignored files)
-common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+common_dir() { git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null; }
+common=$(common_dir .)
 main=$root
 [[ ${common##*/} == .git ]] && main=${common%/.git}
 # A git-tracked home is not a project: Claude's own writes under ~ (.claude, caches) would look like real work.
@@ -36,7 +38,7 @@ fingerprint() { # hash of every change against HEAD, plus untracked file content
   base=$(git rev-parse --verify -q HEAD || git hash-object -t tree /dev/null)
   new=$(git ls-files -o --exclude-standard -- . "${skip[@]}")
   {
-    git diff --no-ext-diff --ignore-submodules=dirty "$base" --binary -- . "${skip[@]}"
+    git diff --no-ext-diff --no-textconv --submodule=short --ignore-submodules=dirty "$base" --binary -- . "${skip[@]}"
     # one git process hashes all untracked files; their names go in the hash too
     # (one after the other: two writers in one pipe can change the order, and so the hash)
     [[ -z $new ]] || { echo "$new" && git hash-object --stdin-paths <<<"$new"; }
@@ -53,6 +55,12 @@ own_commits() { # 0 when HEAD has commits you authored, committed since the star
   (($(git rev-list --count "${filter[@]}" "$range" 2>/dev/null || echo 0) > 0))
 }
 
+worktree_work() { # 0 when this worktree, which has no baseline, has any change or own commit
+  [[ -n $(git status --porcelain --ignore-submodules=dirty -- . "${skip[@]}") ]] || own_commits
+}
+
+worktrees() { git -C "$1" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree /worktree=/p'; }
+
 case "$1" in
 snapshot)
   # /compact starts the same session again: keep its baseline and its "asked" line
@@ -62,6 +70,7 @@ snapshot)
     echo "root=$root"
     echo "head=$(git rev-parse --verify -q HEAD)"
     echo "start=$(date +%s)"
+    worktrees "$root"
   } >"$state"
   ;;
 check)
@@ -77,14 +86,26 @@ check)
     [[ $snap != "$(fingerprint)" ]] && work=1
   else
     if cd "$start_root" 2>/dev/null; then
-      safe_git "$start_root" || exit 0 # it can be another repo, with drivers of its own
+      safe_git "$PWD" || exit 0 # it can be another repo, with drivers of its own
       { [[ $snap != "$(fingerprint)" ]] || own_commits; } && work=1
       cd "$root" || exit 0
     fi
-    # A worktree made in this session has no baseline: any change or own commit in it is work
-    if [[ -z $work && $root != "$start_root" ]] &&
-      [[ $(git -C "$start_root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) == "$common" ]]; then
-      { [[ -n $(git status --porcelain --ignore-submodules=dirty -- . "${skip[@]}") ]] || own_commits; } && work=1
+    start_common=$(common_dir "$start_root")
+    # The worktree where the session now is
+    if [[ -z $work && $root != "$start_root" && $start_common == "$common" ]]; then
+      worktree_work && work=1
+    fi
+    # No list in the state (an older version wrote it): which worktrees are new is unknown
+    if [[ -z $work ]] && grep -q '^worktree=' "$state"; then
+      while IFS= read -r line; do
+        # The path can hold a different repo by now
+        [[ -n $start_common && $(common_dir "${line#worktree=}") == "$start_common" ]] || continue
+        # A subshell: each worktree can have its own config, so it gets its own safe values
+        (safe_cd "${line#worktree=}" && worktree_work) && {
+          work=1
+          break
+        }
+      done < <(worktrees "$start_root" | grep -vxFf <(grep '^worktree=' "$state"))
     fi
   fi
   [[ -n $work ]] || exit 0
