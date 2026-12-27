@@ -209,6 +209,43 @@ def test_lesson_asked_for_work_committed_in_a_worktree(repo):
     assert code == 2 and "lesson" in err
 
 
+@pytest.mark.parametrize("committed", [True, False])
+def test_lesson_asked_for_work_in_a_worktree_the_session_left(repo, committed):
+    r, env = repo
+    gate("snapshot", r, env)
+    wt = worktree(r, env)
+    if committed:
+        commit(wt, env)
+    else:
+        (wt / "b.txt").write_text("new\n", encoding="utf-8")
+    assert gate("check", r, env)[0] == 2  # ExitWorktree: back in the start root
+
+
+def test_lesson_quiet_for_a_new_worktree_with_no_work(repo):
+    r, env = repo
+    gate("snapshot", r, env)
+    worktree(r, env)
+    assert gate("check", r, env) == (0, "")
+
+
+def test_lesson_quiet_for_work_in_a_worktree_from_before_the_session(repo):
+    r, env = repo
+    wt = worktree(r, env)
+    (wt / "b.txt").write_text("old work\n", encoding="utf-8")
+    gate("snapshot", r, env)
+    assert gate("check", r, env) == (0, "")
+
+
+def test_lesson_quiet_when_a_worktree_path_now_holds_another_repo(repo):
+    r, env = repo
+    gate("snapshot", r, env)
+    wt = worktree(r, env)
+    shutil.rmtree(wt)
+    subprocess.run(["git", "init", "-q", str(wt)], check=True, env=env)
+    (wt / "b.txt").write_text("not ours\n", encoding="utf-8")
+    assert gate("check", r, env) == (0, "")
+
+
 def test_lesson_asked_after_a_commit_in_the_start_root(repo):
     r, env = repo
     gate("snapshot", r, env)

@@ -17,9 +17,8 @@ import shlex
 import sys
 
 # GIT_CONFIG_* env values beat the repo config (command scope is read last): fixed keys are
-# turned off, and each driver that the repo config names is set to empty. `diff.external`
-# cannot be unset that way (an empty value makes git run an empty command), so a hook diff
-# gets --no-ext-diff.
+# turned off, and each driver that the repo config names is set to empty. The values are right
+# for one repo: a shell hook loads them again after a cd to another folder.
 GIT_FIXED = {
     "core.fsmonitor": "false",
     "core.hooksPath": os.devnull,  # "nul" on Windows, where /dev/null/x is a real path
@@ -33,13 +32,24 @@ GIT_FIXED = {
 GIT_NO_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
 # Drivers have free names (filter.<name>.clean), so they are read from the repo config.
 # Matched here and not by `git config --get-regexp`: that one reads the locale, and in UTF-8 it
-# skips a name with an invalid byte, so the driver would stay on.
+# skips a name with an invalid byte, so the driver would stay on. The name can be empty.
 GIT_DRIVER = re.compile(
-    rb"(filter|diff|merge)\..+\.(clean|smudge|process|textconv|command|driver)",
+    rb"(filter|diff|merge)\.(.*\.)?(clean|smudge|process|textconv|command|driver|required)",
     re.DOTALL,
 )
 # Not the system or global drivers (Git LFS): the user chose those, and a blank one breaks git
 REPO_SCOPES = (b"local", b"worktree")
+# An empty diff.external or textconv makes git run an empty command and stop, so a flag turns
+# both off. A submodule has its own config: do not run git inside it. The shell gates write the
+# same flags.
+STATUS_FLAGS = ("--ignore-submodules=dirty",)
+DIFF_FLAGS = ("--no-ext-diff", "--no-textconv", "--submodule=short", *STATUS_FLAGS)
+GIT_FLAGS = {
+    "status": STATUS_FLAGS,
+    "diff": DIFF_FLAGS,
+    "log": DIFF_FLAGS,
+    "show": DIFF_FLAGS,
+}
 
 
 @functools.lru_cache(maxsize=32)
@@ -70,7 +80,7 @@ def safe_git_env(cwd, base=None):
         start = 0
     pairs = dict(GIT_FIXED)
     for key in _git_driver_keys(str(cwd)):
-        pairs[key] = ""
+        pairs[key] = "false" if key.endswith(".required") else ""
         if key.startswith("filter."):  # a required filter with no command stops git
             pairs[key.rsplit(".", 1)[0] + ".required"] = "false"
     for i, (key, value) in enumerate(pairs.items(), start):
@@ -83,11 +93,7 @@ def safe_git_env(cwd, base=None):
 
 def git(repo, *args, check=False):
     """`git -C repo args` with the safe env; the one place hooks call git from Python."""
-    if args[:1] in (("diff",), ("log",), ("show",)):
-        args = (args[0], "--no-ext-diff", *args[1:])
-    if args[:1] in (("diff",), ("status",)):
-        # A submodule has its own config: do not run git inside it
-        args = (args[0], "--ignore-submodules=dirty", *args[1:])
+    args = (*args[:1], *GIT_FLAGS.get(args[0], ()), *args[1:])
     import subprocess  # lazy: most calls run no git
 
     return subprocess.run(

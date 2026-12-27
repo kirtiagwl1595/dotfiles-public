@@ -4,6 +4,32 @@ What changed in each version of this repo and of the `safe-lean` plugin. Newest 
 
 To update: `git pull`, then `./install.sh` (Windows: `.\install.cmd`), then restart Claude Code.
 
+## [0.5.0] - 2026-12-26
+
+### Added
+- The skill `plan-rules`: the parts of each plan, and what Claude does when the work needs something that the plan does not have.
+- Shared rules: each plan gets a second opinion, and an approved plan that changes files starts in a worktree.
+- An optional plugin `ui-picks` with one skill, `unslop-ui`: it finds filler copy, decoration and chart clutter on a web screen, and waits for a yes before it edits.
+- `scripts/check-private.py`: looks for your private terms, name, email and home path in each commit that a push would publish.
+- `install.py` shows how many terms your private list blocks, and warns when it blocks nothing or cannot be read. It never prints a term.
+- 7 evals for the plan rules.
+
+### Changed
+- `lesson_gate` also counts work in a worktree that the session made and left.
+- The global ignore file lists `.claude/worktrees/`, so `git add -A` cannot stage a worktree.
+- macOS and Linux: `install.py` lets the sandbox read the global ignore file that git uses.
+- The 6 empty scripts of the hooks that 0.4.0 removed stay until 0.6.0.
+
+What you do: run `git pull`, then `./install.sh`, then restart Claude Code.
+
+### Security
+- The status line no longer runs a command that the config of a repo names. It shows no count of changed files when it cannot load the safe values.
+- The hooks also switch off a Git driver with an empty name, and the drivers of a second repo that `core.worktree` names.
+- Each `python -c` in the shell scripts runs isolated from the current folder.
+
+### Fixed
+- In a repo with its own textconv driver, `git diff` stopped in `test_gate` and `lesson_gate`, so they could miss a change.
+
 ## [0.4.0] - 2026-12-25
 
 ### Added

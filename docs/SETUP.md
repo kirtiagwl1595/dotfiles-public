@@ -59,7 +59,7 @@ Guards block. They fail closed: input a guard cannot parse is blocked (exit 2), 
 
 The advisory hooks (`after_python_edit`, `notify`, the weekly report of the deny log) and the opt-in Stop hooks (`test_gate`, `lesson_gate`) start with `py.sh --advisory`, or exit at once without their switch file. They never block your prompts.
 
-**Safe git in hooks.** A hook runs git outside the sandbox, in the folder of the call. A repo config there can name commands that git runs even to read. Each git call of a hook switches these off: the file system monitor, Git hooks, the signature program, filter, textconv, diff and merge drivers, git in submodules, and the lazy fetch of a partial clone. The code is `claude/hooks/_git.py`. The shell hooks also start Python isolated, so a `json.py` in the project folder is not loaded. Two limits:
+**Safe git in hooks.** A hook runs git outside the sandbox, in the folder of the call. A repo config there can name commands that git runs even to read. Each git call of a hook switches these off: the file system monitor, Git hooks, the signature program, filter, textconv, diff and merge drivers, git in submodules, and the lazy fetch of a partial clone. The values are right for one repo, so a gate loads them again when it goes to another folder. The code is `claude/hooks/_git.py`. The status line runs outside the sandbox too and uses the same values. Without them, it shows the branch and no count. The shell hooks also start Python isolated, so a `json.py` in the project folder is not loaded. Two limits:
 
 - A change inside the work tree of a submodule does not start `test_gate` or `lesson_gate`.
 - In a repo with its own `git lfs install --local`, that filter is off for the reads of a hook.
@@ -75,7 +75,7 @@ The log is `deny-log.tsv` in `~/.claude/plugins/data/safe-lean-dotfiles-public/`
 
 The report covers the last 30 days. `--days N` changes that, and `--log FILE` reads another log file.
 
-**Old hook names.** Six scripts of removed hooks stay as empty files for one release: `guard_loop.py`, `loop_hook.py`, `graphify_hint.sh`, `churn_watch.py`, `coach_prompt.py`, `guard_egm.py`. A session that was open during the update still calls them. Without the file, the hook would exit 2 and block that session.
+**Old hook names.** Six scripts of removed hooks stay as empty files until 0.6.0: `guard_loop.py`, `loop_hook.py`, `graphify_hint.sh`, `churn_watch.py`, `coach_prompt.py`, `guard_egm.py`. A session that was open during the update still calls them. Without the file, the hook would exit 2 and block that session.
 
 The `guard_compound` check is not a security boundary. The sandbox and the network allowlist are the real control. A form is covered only if a test in `tests/test_guard_compound.py` covers it.
 
@@ -118,6 +118,8 @@ Sandbox gotchas:
 | `gh` or `glab` fails with `x509`, `certificate signed by unknown authority`, or "token missing from the operating system keyring" (macOS) | The command ran inside the sandbox. The Go CLIs fail the macOS TLS check and cannot read the keychain there. `excludedCommands` matches only the start of the command. | Run `gh ...` or `glab ...` alone, not after `cd x &&` or `VAR=1`. Never run `gh auth login` for this. |
 | A self-hosted GitLab fails to connect | Its host is not in `allowedDomains` | Add the host to `sandbox.network.allowedDomains` in your own `~/.claude/settings.json` |
 | "Operation not permitted" on `.git/config` or `.git/hooks/`, for example `git init`, `git push -u`, or deleting a branch that has an upstream | The sandbox makes both read-only. The rest of `.git/` is writable, so `git add` and `git switch -c` work. | Run that one command outside the sandbox. Claude retries it, and you approve. |
+| `git worktree add`, `move` or `remove` fails halfway | `.git/worktrees` is read-only in the sandbox | Run it outside the sandbox. Claude makes its own worktree with the `EnterWorktree` tool, which needs no such step. |
+| Git warns that it cannot read the global ignore file, and `git add -A` stages a file that the list ignores | The sandbox hides the file. `install.py` opens the path in `core.excludesFile`, but the sandbox does not follow a link there. | Set `core.excludesFile` to the file itself, not to a link, and run `install.py` again |
 | A signed `git commit` fails | Signing needs `~/.ssh`, which the sandbox hides | Same: Claude runs the commit outside the sandbox, and it asks you |
 | A shell command cannot write `~/.zshrc`, `~/.bashrc` or another shell startup file | The sandbox always blocks them | Use the Edit tool, or edit the file yourself |
 | `mktemp` with no template writes to `/var/folders` and fails (macOS) | `mktemp` ignores `TMPDIR` without a template | Give a template: `mktemp "$TMPDIR/x.XXXXXX"` |
@@ -133,7 +135,7 @@ Never fix a TLS error with a CA variable in `env`, `--trusted-host` or an `exclu
 
 ## 6. Plugins
 
-The marketplace `dotfiles-public` (the folder `claude/`) lists five plugins. `install.py` installs only `safe-lean`. The others are optional: install one with `claude plugin install <name>@dotfiles-public`.
+The marketplace `dotfiles-public` (the folder `claude/`) lists six plugins. `install.py` installs only `safe-lean`. The others are optional: install one with `claude plugin install <name>@dotfiles-public`.
 
 | Plugin | Where | Source and license |
 |---|---|---|
@@ -142,6 +144,7 @@ The marketplace `dotfiles-public` (the folder `claude/`) lists five plugins. `in
 | `anthropic-skills` | `claude/plugins/anthropic-skills/` | Anthropic, Apache 2.0, unmodified |
 | `ecc-picks` | `claude/plugins/ecc-picks/` | One skill from a third-party repo, MIT |
 | `hf-picks` | `claude/plugins/hf-picks/` | One skill from Hugging Face, Apache 2.0 |
+| `ui-picks` | `claude/plugins/ui-picks/` | One skill from a third-party repo, MIT, with 2 local changes |
 
 `safe-lean` also has one agent, `second-opinion` (`claude/agents/`): a read-only review of one plan, decision or failure. The [user guide](../GUIDE.md), section 8, says when Claude starts it.
 
@@ -153,7 +156,7 @@ Each installed plugin adds its skill descriptions to every session. Leave a plug
 
 1. **Git identity.** The install never sets it. Run `git config --global user.name "<your name>"` and `git config --global user.email "<your email>"`. Use your noreply address on a public host.
 2. **Signed commits (optional).** Make a key (`ssh-keygen -t ed25519`), add it to your host as a signing key, then run `git config --global gpg.format ssh`, `git config --global user.signingkey <path to the .pub file>` and `git config --global commit.gpgsign true`.
-3. **Private terms (optional).** Write one term per line in `~/.config/claude/private-terms.txt` (Windows: `%USERPROFILE%\.config\claude\private-terms.txt`). Keep this file out of every repo.
+3. **Private terms (optional).** Write one term per line in `~/.config/claude/private-terms.txt` (Windows: `%USERPROFILE%\.config\claude\private-terms.txt`). Keep this file out of every repo. `install.py --check` shows how many terms the list blocks, and warns when there are none. It never prints a term.
 4. **Opt-in hooks (optional).** Create `~/.config/claude/test-gate` or `~/.config/claude/lesson-gate` (an empty file) to turn on `test_gate` or `lesson_gate`.
 
 ## 8. Check that it works

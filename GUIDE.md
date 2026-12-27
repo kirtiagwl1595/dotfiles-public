@@ -311,7 +311,7 @@ The advisory hooks start with `py.sh --advisory`: with no Python they do nothing
 | `notify` | A desktop note when Claude finishes or waits (macOS, Linux `notify-send`, Windows toast) | yes |
 | `_deny_log` | At session start, shows you the guard report (section 6), at most once in 7 days | yes |
 | `test_gate` | Runs the repo's tests when Claude says it is done and `.py` files changed. It uses the repo's `.venv` when that has pytest, else `uv`. It runs outside the sandbox. | no: create `~/.config/claude/test-gate` |
-| `lesson_gate` | Asks once for a lesson file in `.claude/lessons/` after real work | no: create `~/.config/claude/lesson-gate` |
+| `lesson_gate` | Asks once for a lesson file in `.claude/lessons/` after real work, also in a worktree that the session made and left | no: create `~/.config/claude/lesson-gate` |
 | `guard_live_checkout` | Blocks edits and file-changing git in a clone that you name as "live" | no: list the folder in `~/.config/claude/live-checkout.txt` |
 
 A change inside a submodule does not start `test_gate` or `lesson_gate`.
@@ -330,6 +330,7 @@ An empty file is enough for `test-gate` and `lesson-gate`. To turn one off, dele
 | `/new-project` | A new Python or Rust project (section 5) |
 | `/token-report` | Your Claude Code token use and cost: today, the last 7 days, and each session |
 | `/staff-engineer` | For a feature or a multi-file change: read first, two options, the tests, the failure modes, then code |
+| `/plan-rules` | The parts of each plan (recommendation, "Done when", to-do list), and what Claude does when the work needs something that the plan does not have. The shared rules tell Claude to load it for each plan. |
 | `/rdf-check` | Validates RDF files and runs SPARQL with Apache Jena. Install Jena: `scripts/install-jena.sh` (Windows: `scripts/install-jena.ps1`). |
 
 The full names have the plugin first: `/safe-lean:setup-repo`, `/safe-lean:new-project` and so on. Type `/` to see all skills. Say the task in your own words, and Claude loads the matching skill.
@@ -340,11 +341,15 @@ The agent `safe-lean:second-opinion` gives a read-only review of one plan, decis
 
 The shared rules tell Claude to start it:
 
-- before you approve a plan,
+- before you approve a plan (each plan, also a docs-only plan),
 - when the same failure returns after 2 fixes,
 - before a decision that is hard to undo.
 
 The agent's description also names a claim that no test can check, and a risky change in unfamiliar code. Claude checks each finding against the text before it acts. To start it yourself, type "get a second opinion on this plan".
+
+## After you approve a plan
+
+The shared rules tell Claude to make a git worktree (the `EnterWorktree` tool) and a feature branch before the first edit. So your checkout shows no change while Claude works: look in `.claude/worktrees/<name>`. The first reply after your yes names the worktree and the branch. Your changes that are not committed are not in the worktree.
 
 ## Optional plugins
 
@@ -356,6 +361,7 @@ Each plugin adds its skill descriptions to every session, so install only what y
 | `anthropic-skills` | `docx`, `pdf`, `pptx`, `xlsx`, `skill-creator` | By Anthropic, unmodified, Apache 2.0. For Claude Code users who do not get these skills from claude.ai. |
 | `ecc-picks` | `eval-harness` | Helps design bigger eval suites. MIT. |
 | `hf-picks` | `hf-cli` | The Hugging Face `hf` command. Leave it disabled until you need it. Apache 2.0. |
+| `ui-picks` | `unslop-ui` | Finds filler copy, decoration and chart clutter on a web screen. Shows a change list and waits for your yes. MIT. |
 
 For the Hugging Face skill: do not use `hf auth login`, because it saves the token as plain text, and the deny rules block it. Keep the token in your OS keychain or password manager, and run commands that need it yourself, in your own terminal. Commands that publish or cost money ask first.
 
@@ -451,6 +457,7 @@ All scripts are in `scripts/`. Run them from the root of your clone.
 | `scripts/check-package-names.sh <manager>` | Reports package names that a manager does not know | macOS, Linux, Git Bash |
 | `scripts/bench-shell.sh` | Times your login zsh | macOS, Linux |
 | `scripts/ci-local.sh` | Runs the checks of the CI workflow on your computer, all at the same time, before you push. It reports every failure and keeps the log of a failed check. | macOS, Linux, Git Bash |
+| `scripts/check-private.py` | Looks for your private terms, name, email and home path in each commit that `origin/main` does not have. `--text <file>` reads the text of a PR too. Exit 2 means that the check did not run. | all (Python) |
 
 # 14. Run the tests of this repo
 
@@ -460,7 +467,7 @@ All scripts are in `scripts/`. Run them from the root of your clone.
 | Lint and format check | `uvx ruff@0.17.2 check .` and `uvx ruff@0.17.2 format --check .` |
 | Both, as CI does | `scripts/ci-local.sh` |
 
-If `scripts/ci-local.sh` says that the private-terms test was skipped, that run did not check for private terms.
+If `scripts/ci-local.sh` says that the private-terms test was skipped, that run did not check for private terms. Run `python3 scripts/check-private.py` outside the sandbox before a push: it also reads the older commits of your branch.
 
 Change a guard: write a test first, run the tests, raise `version` in `claude/.claude-plugin/plugin.json`, add a dated section to `CHANGELOG.md`, commit, then run `claude plugin update safe-lean@dotfiles-public`. Claude Code copies a plugin once for each version: without a version change, the old guards keep running.
 

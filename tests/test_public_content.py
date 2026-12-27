@@ -4,26 +4,14 @@ at test time, so the repo itself never holds them."""
 
 import os
 import re
+import runpy
 import subprocess
 from pathlib import Path
 
 import pytest
 from hookrun import ROOT
 
-EMAIL = re.compile(
-    r"[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-zA-Z]{2,}\b"
-)  # a domain ends in letters: not ruff@0.17.2
-HOME_PATH = re.compile(r"(?:/Users|/home|[A-Za-z]:\\Users)[/\\](\w{2,})", re.IGNORECASE)
-PLACEHOLDER_USERS = {
-    "x",
-    "runner",
-    "runneradmin",
-    "me",
-    "you",
-    "user",
-    "name",
-    "linuxbrew",
-}
+CHECK = runpy.run_path(str(ROOT / "scripts" / "check-private.py"))  # one rule for both
 
 
 def repo_files():
@@ -81,24 +69,11 @@ def found(term, text):
 
 
 def test_no_email_address():
-    hits = [
-        (p.name, m)
-        for p, t in texts()
-        for m in EMAIL.findall(t)
-        # git@host is an SSH remote (forge.sh tests), not a mail address
-        if not m.endswith(("@t", "@y", "@example.com")) and not m.startswith("git@")
-    ]
-    assert not hits
+    assert not [(p.name, m) for p, t in texts() for m in CHECK["emails"](t)]
 
 
 def test_no_real_home_path():
-    hits = [
-        (p.name, m.group(0))
-        for p, t in texts()
-        for m in HOME_PATH.finditer(t)
-        if m.group(1).lower() not in PLACEHOLDER_USERS
-    ]
-    assert not hits
+    assert not [(p.name, m) for p, t in texts() for m in CHECK["home_paths"](t)]
 
 
 @pytest.mark.parametrize("key", ["user.name", "user.email"])

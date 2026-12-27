@@ -127,6 +127,7 @@ and plugins</a>
 in <code>safe-lean</code></a></li>
 <li><a href="#a-second-opinion" id="toc-a-second-opinion">A second
 opinion</a></li>
+<li><a href="#after-you-approve-a-plan" id="toc-after-you-approve-a-plan">After you approve a plan</a></li>
 <li><a href="#optional-plugins" id="toc-optional-plugins">Optional
 plugins</a></li>
 </ul></li>
@@ -988,7 +989,7 @@ sandbox.</td>
 <tr>
 <td><code>lesson_gate</code></td>
 <td>Asks once for a lesson file in <code>.claude/lessons/</code> after
-real work</td>
+real work, also in a worktree that the session made and left</td>
 <td>no: create <code>~/.config/claude/lesson-gate</code></td>
 </tr>
 <tr>
@@ -1044,6 +1045,12 @@ each session</td>
 tests, the failure modes, then code</td>
 </tr>
 <tr>
+<td><code>/plan-rules</code></td>
+<td>The parts of each plan (recommendation, “Done when”, to-do list),
+and what Claude does when the work needs something that the plan does
+not have. The shared rules tell Claude to load it for each plan.</td>
+</tr>
+<tr>
 <td><code>/rdf-check</code></td>
 <td>Validates RDF files and runs SPARQL with Apache Jena. Install Jena:
 <code>scripts/install-jena.sh</code> (Windows:
@@ -1062,7 +1069,7 @@ It runs on Opus at high effort, so it uses more of your plan than a
 small agent.</p>
 <p>The shared rules tell Claude to start it:</p>
 <ul>
-<li>before you approve a plan,</li>
+<li>before you approve a plan (each plan, also a docs-only plan),</li>
 <li>when the same failure returns after 2 fixes,</li>
 <li>before a decision that is hard to undo.</li>
 </ul>
@@ -1070,6 +1077,13 @@ small agent.</p>
 and a risky change in unfamiliar code. Claude checks each finding
 against the text before it acts. To start it yourself, type “get a
 second opinion on this plan”.</p>
+<h2 id="after-you-approve-a-plan">After you approve a plan</h2>
+<p>The shared rules tell Claude to make a git worktree (the
+<code>EnterWorktree</code> tool) and a feature branch before the first
+edit. So your checkout shows no change while Claude works: look in
+<code>.claude/worktrees/&lt;name&gt;</code>. The first reply after your
+yes names the worktree and the branch. Your changes that are not
+committed are not in the worktree.</p>
 <h2 id="optional-plugins">Optional plugins</h2>
 <p>Each plugin adds its skill descriptions to every session, so install
 only what you use. Install one with
@@ -1112,6 +1126,12 @@ not get these skills from claude.ai.</td>
 <td><code>hf-cli</code></td>
 <td>The Hugging Face <code>hf</code> command. Leave it disabled until
 you need it. Apache 2.0.</td>
+</tr>
+<tr>
+<td><code>ui-picks</code></td>
+<td><code>unslop-ui</code></td>
+<td>Finds filler copy, decoration and chart clutter on a web screen.
+Shows a change list and waits for your yes. MIT.</td>
 </tr>
 </tbody>
 </table>
@@ -1413,6 +1433,14 @@ time, before you push. It reports every failure and keeps the log of a
 failed check.</td>
 <td>macOS, Linux, Git Bash</td>
 </tr>
+<tr>
+<td><code>scripts/check-private.py</code></td>
+<td>Looks for your private terms, name, email and home path in each
+commit that <code>origin/main</code> does not have.
+<code>--text &lt;file&gt;</code> reads the text of a PR too. Exit 2
+means that the check did not run.</td>
+<td>all (Python)</td>
+</tr>
 </tbody>
 </table>
 <h1 id="run-the-tests-of-this-repo">14. Run the tests of this repo</h1>
@@ -1444,7 +1472,9 @@ failed check.</td>
 </tbody>
 </table>
 <p>If <code>scripts/ci-local.sh</code> says that the private-terms test
-was skipped, that run did not check for private terms.</p>
+was skipped, that run did not check for private terms. Run
+<code>python3 scripts/check-private.py</code> outside the sandbox before
+a push: it also reads the older commits of your branch.</p>
 <p>Change a guard: write a test first, run the tests, raise
 <code>version</code> in <code>claude/.claude-plugin/plugin.json</code>,
 add a dated section to <code>CHANGELOG.md</code>, commit, then run

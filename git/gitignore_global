@@ -22,6 +22,8 @@ CLAUDE.local.md
 .claude/lessons/
 .claude/audits/
 .claude/loop-runs/
+# Claude makes its worktrees here: `git add -A` would stage one as an embedded repo
+.claude/worktrees/
 # Working folder of the loop system, removed in 0.4.0: an old one can still lie in a worktree
 .loop/
 

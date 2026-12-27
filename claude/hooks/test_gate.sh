@@ -34,7 +34,7 @@ for ((i = 0; i < n; i++)); do
   fi
   [[ -n $prefix && $root == "${prefix%/}"/* ]] && exit 0
 done
-cd "$root" || exit 0
+safe_cd "$root" || exit 0 # core.worktree can name a folder of another repo, with its own drivers
 [[ -f pyproject.toml && -d tests ]] || exit 0
 # No session id: no fingerprint, so every Stop with .py changes runs the tests
 state=${sid:+${TMPDIR:-/tmp}/claude-tests-$sid}
@@ -43,7 +43,7 @@ fingerprint() { # the .py changes against HEAD, plus untracked .py contents
   local new
   new=$(git ls-files -o --exclude-standard -- '*.py')
   {
-    git diff --no-ext-diff --ignore-submodules=dirty HEAD --binary -- '*.py'
+    git diff --no-ext-diff --no-textconv --submodule=short --ignore-submodules=dirty HEAD --binary -- '*.py'
     # One after the other: two writers in one pipe can change the order, and so the hash
     [[ -z $new ]] || { echo "$new" && git hash-object --stdin-paths <<<"$new"; }
   } 2>&1 | sha | cut -d' ' -f1
@@ -66,7 +66,7 @@ fi
 # `uv run` ignores, and `uv run` writes a uv.lock into a repo that is not a uv project.
 cmd=()
 for venv_py in .venv/bin/python .venv/Scripts/python.exe; do
-  if [[ -x $venv_py ]] && "$venv_py" -c 'import pytest' 2>/dev/null; then
+  if [[ -x $venv_py ]] && "$venv_py" -I -c 'import pytest' 2>/dev/null; then
     cmd=("$venv_py" -m pytest -q -x)
     break
   fi
