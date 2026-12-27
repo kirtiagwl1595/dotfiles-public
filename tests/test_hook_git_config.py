@@ -4,6 +4,7 @@ may run one: each case below must leave no marker file."""
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -25,6 +26,13 @@ def git(repo, *args):
         encoding="utf-8",
         env=env_for(**IDENTITY),
     ).stdout.strip()
+
+
+def git_version():
+    text = subprocess.run(
+        ["git", "--version"], capture_output=True, text=True, check=True
+    ).stdout
+    return tuple(int(n) for n in re.search(r"(\d+)\.(\d+)", text).groups())
 
 
 def commit_project(repo):
@@ -456,7 +464,35 @@ def submodule_inline_diff(repo, script):
     git(sub, "commit", "-qm", "more")
 
 
+def config_hook(name):
+    """Git 2.54 and later: a config can hold a hook. core.hooksPath does not switch it off."""
+
+    def build(repo, script):
+        with (repo / ".git" / "config").open("ab") as f:
+            f.write(b'[hook "%s"]\n\tevent = post-index-change\n' % name)
+            f.write(b"\tcommand = " + os.fsencode(script) + b"\n")
+
+    return build
+
+
+def included_config_hook(repo, script):
+    config_hook(b"x")(repo, script)
+    config = repo / ".git" / "config"
+    text = config.read_text(encoding="utf-8")
+    start = text.index("[hook")
+    (repo / ".git" / "more").write_text(text[start:], encoding="utf-8")
+    config.write_text(text[:start] + "[include]\n\tpath = more\n", encoding="utf-8")
+
+
+def stale_index(repo):
+    """git status and git diff then write the index again, which starts post-index-change."""
+    os.utime(repo / "pyproject.toml", (1, 1))
+
+
 INDIRECT = {
+    "config hook": config_hook(b"x"),
+    "config hook with a dot and a quote": config_hook(b"it's a.b"),
+    "config hook in an included file": included_config_hook,
     "driver with no name": named_driver(b""),
     "driver name with a quote": named_driver(b"it's"),
     "core.worktree": other_work_tree,
@@ -469,6 +505,9 @@ def test_the_indirect_case_runs_the_command_without_the_protection(probe, case):
     """Else a case that never fires would pass the tests below."""
     repo, marker, script = probe
     INDIRECT[case](repo, script)
+    if "config hook" in case and git_version() < (2, 54):
+        pytest.skip("this git has no config hooks")
+    stale_index(repo)
     # git looks from the top folder, as the gates do
     top = repo.parent / "other" if case == "core.worktree" else repo
     subprocess.run(
@@ -484,8 +523,25 @@ def test_hook_ignores_commands_that_the_repo_reaches_indirectly(probe, case, cal
     repo, marker, script = probe
     INDIRECT[case](repo, script)
     marker.unlink(missing_ok=True)  # the setup itself can run a driver
+    stale_index(repo)
     run_hook("lesson_gate.sh", repo, "snapshot")
+    stale_index(repo)
     run_hook(call[0], repo, *call[1:])
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("case", INDIRECT)
+def test_git_helpers_ignore_commands_that_the_repo_reaches_indirectly(probe, case):
+    sys.path.insert(0, str(HOOKS))
+    import _git
+
+    repo, marker, script = probe
+    INDIRECT[case](repo, script)
+    marker.unlink(missing_ok=True)
+    top = repo.parent / "other" if case == "core.worktree" else repo
+    for args in (("status", "--porcelain"), ("diff", "HEAD"), ("log", "-1")):
+        stale_index(top)
+        _git.git(top, *args)
     assert not marker.exists()
 
 
@@ -547,6 +603,7 @@ def test_the_status_line_ignores_commands_of_the_repo(probe, case):
         marker.unlink(missing_ok=True)
     else:
         evil_config(repo, script, case)
+    stale_index(repo)
     status_line(repo)
     assert not marker.exists()
 

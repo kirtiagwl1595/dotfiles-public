@@ -101,6 +101,54 @@ def test_a_term_that_only_a_merge_adds_is_found(repo, terms):
     assert check(repo, terms)[0] == 1
 
 
+@pytest.mark.parametrize("role", ["AUTHOR", "COMMITTER"])
+@pytest.mark.parametrize(
+    "part, value, what",
+    [
+        ("NAME", f"{TERM} dev", "term 1 of the private list"),
+        ("EMAIL", f"dev@{TERM}.test", "term 1 of the private list"),
+        ("EMAIL", "dev" + "@company.org", "an email address"),
+    ],
+)
+def test_the_identity_in_a_commit_is_read(
+    repo, terms, monkeypatch, role, part, value, what
+):
+    """A push publishes the author and the committer too."""
+    monkeypatch.setenv(f"GIT_{role}_{part}", value)
+    commit(repo, "b.txt", "x\n", "add b")
+    code, out, _ = check(repo, terms)
+    assert code == 1
+    assert f"{role.lower()}: {what}" in out
+
+
+@pytest.mark.parametrize(
+    "own", ["me" + "@company.org", "1+me" + "@users.noreply.github.com"]
+)
+def test_the_identity_that_you_set_for_the_repo_passes(repo, terms, monkeypatch, own):
+    git(repo, "config", "user.email", own)
+    monkeypatch.setenv("GIT_AUTHOR_EMAIL", own)
+    monkeypatch.setenv("GIT_COMMITTER_EMAIL", "noreply@github.com")
+    commit(repo, "b.txt", "x\n", "add b")
+    assert check(repo, terms)[:2] == (0, "")
+
+
+def test_your_own_email_does_not_pass_with_a_term_of_the_list(repo, terms, monkeypatch):
+    git(repo, "config", "user.email", f"dev@{TERM}.test")
+    monkeypatch.setenv("GIT_AUTHOR_EMAIL", f"dev@{TERM}.test")
+    commit(repo, "b.txt", "x\n", "add b")
+    assert check(repo, terms)[0] == 1
+
+
+def test_a_private_file_name_with_an_accent_is_not_printed(repo, tmp_path):
+    """git writes such a name with escapes, which would hide the term from the check."""
+    path = tmp_path / "t.txt"
+    path.write_text("M\u00fcller\nsecret\n", encoding="utf-8")
+    commit(repo, "M\u00fcller.txt", "secret\n", "add b")
+    code, out, _ = check(repo, path)
+    assert code == 1
+    assert "a file with a private name:1" in out and "ller" not in out
+
+
 def test_a_pr_text_is_read(repo, terms, tmp_path):
     body = tmp_path / "pr.md"
     body.write_text(f"## What\nfor {TERM}\n", encoding="utf-8")

@@ -10,7 +10,7 @@ To update: `git pull`, then `./install.sh` (Windows: `.\install.cmd`), then rest
 - The skill `plan-rules`: the parts of each plan, and what Claude does when the work needs something that the plan does not have.
 - Shared rules: each plan gets a second opinion, and an approved plan that changes files starts in a worktree.
 - An optional plugin `ui-picks` with one skill, `unslop-ui`: it finds filler copy, decoration and chart clutter on a web screen, and waits for a yes before it edits.
-- `scripts/check-private.py`: looks for your private terms, name, email and home path in each commit that a push would publish.
+- `scripts/check-private.py`: looks for your private terms, name, email and home path in each commit that a push would publish, also in its author and committer.
 - `install.py` shows how many terms your private list blocks, and warns when it blocks nothing or cannot be read. It never prints a term.
 - 7 evals for the plan rules.
 
@@ -24,6 +24,7 @@ What you do: run `git pull`, then `./install.sh`, then restart Claude Code.
 
 ### Security
 - The status line no longer runs a command that the config of a repo names. It shows no count of changed files when it cannot load the safe values.
+- The hooks and the status line switch off the hooks that the config of a repo names (`hook.<name>.command`, Git 2.54 and later). Even `git status` could start one, and `core.hooksPath` does not stop it.
 - The hooks also switch off a Git driver with an empty name, and the drivers of a second repo that `core.worktree` names.
 - Each `python -c` in the shell scripts runs isolated from the current folder.
 

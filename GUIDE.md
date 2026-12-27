@@ -457,7 +457,7 @@ All scripts are in `scripts/`. Run them from the root of your clone.
 | `scripts/check-package-names.sh <manager>` | Reports package names that a manager does not know | macOS, Linux, Git Bash |
 | `scripts/bench-shell.sh` | Times your login zsh | macOS, Linux |
 | `scripts/ci-local.sh` | Runs the checks of the CI workflow on your computer, all at the same time, before you push. It reports every failure and keeps the log of a failed check. | macOS, Linux, Git Bash |
-| `scripts/check-private.py` | Looks for your private terms, name, email and home path in each commit that `origin/main` does not have. `--text <file>` reads the text of a PR too. Exit 2 means that the check did not run. | all (Python) |
+| `scripts/check-private.py` | Looks for your private terms, name, email and home path in each commit that `origin/main` does not have, also in its author and committer. `--text <file>` reads the text of a PR too. Exit 2 means that the check did not run. | all (Python) |
 
 # 14. Run the tests of this repo
 

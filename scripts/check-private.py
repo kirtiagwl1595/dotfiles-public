@@ -3,15 +3,17 @@
 
 tests/test_public_content.py reads only the files as they are now. A push publishes each commit,
 so a name that one commit adds and the next one removes is public too. This script reads the
-message, the file names and the added lines of each commit in a range, and optionally the text
-of a PR.
+message, the author and committer, the file names and the added lines of each commit in a range,
+and optionally the text of a PR.
 
   python3 scripts/check-private.py                     commits that origin/main does not have
   python3 scripts/check-private.py --base REF          commits that REF does not have
   python3 scripts/check-private.py --text pr-body.md   the same, plus this file (repeat it for more)
 
 It looks for the terms of your private list (~/.config/claude/private-terms.txt), your git name and
-email, any other email address and any home path. It prints where a hit is, never the text itself.
+email, any other email address and any home path. In the author and committer, your own email and
+the noreply addresses of GitHub pass: you chose to sign with them. It prints where a hit is, never
+the text itself.
 
 Exit codes: 0 = nothing found. 1 = something found. 2 = the check did not run: no readable terms,
 or git failed. Run it outside the sandbox if the sandbox hides the list. Python 3.9+, no packages.
@@ -51,7 +53,8 @@ def emails(text):
     return [
         m
         for m in EMAIL.findall(text)
-        if m != "name@company.com"  # the sample in the unslop-ui skill
+        # The sample in the unslop-ui skill, and the committer of a merge on github.com
+        if m not in ("name@company.com", "noreply@github.com")
         and not m.endswith(("@t", "@y", "@example.com"))
         and not m.startswith("git@")
     ]
@@ -71,7 +74,7 @@ def git(repo, *args, codes=(0,)):
     )
     if p.returncode not in codes:
         why = p.stderr.decode("utf-8", "replace").strip()
-        raise CheckFailed(f"git {args[0]} failed: {why}")
+        raise CheckFailed(f"git {' '.join(args[:3])} failed: {why}")
     return p.stdout.decode("utf-8", "replace")
 
 
@@ -112,9 +115,26 @@ def added_lines(patch):
             number += 1
 
 
+def identity_hits(repo, sha, words):
+    """(role, what) of each hit in the names and emails that git writes in a commit."""
+    own = git(repo, "config", "--get", "user.email", codes=(0, 1)).strip().lower()
+    terms = [(label, word) for label, word in words if not label.startswith("git ")]
+    for role, code in (("author", "a"), ("committer", "c")):
+        form = f"--format=%{code}n%n%{code}e"
+        name, email = git(
+            repo, "show", "-s", "--no-show-signature", form, sha
+        ).splitlines()[:2]
+        fine = email.lower() == own or email.endswith("@users.noreply.github.com")
+        for what in hits(f"{name}\n{email}", terms):
+            if not (fine and what == "an email address"):
+                yield role, what
+
+
 def scan_commit(repo, sha, words):
     """(place, what) of each hit in one commit."""
     short = sha[:9]
+    for role, what in identity_hits(repo, sha, words):
+        yield f"{short} {role}", what
     for what in hits(
         git(repo, "show", "-s", "--no-show-signature", "--format=%B", sha), words
     ):
@@ -135,8 +155,8 @@ def scan_commit(repo, sha, words):
                 what,
             )  # the name itself is the private text
     patch = git(
-        repo, "show", *diff, "--no-ext-diff", "--no-textconv", "--text", "--unified=0",
-        "--src-prefix=a/", "--dst-prefix=b/", sha,
+        repo, "-c", "core.quotePath=false", "show", *diff, "--no-ext-diff", "--no-textconv",
+        "--text", "--unified=0", "--src-prefix=a/", "--dst-prefix=b/", sha,
     )  # fmt: skip
     for path, number, text in added_lines(patch):
         for what in hits(text, words):
