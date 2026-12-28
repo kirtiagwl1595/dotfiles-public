@@ -33,7 +33,7 @@ Order:
 - Native Windows has no sandbox: in default mode, every command asks the user. macOS and Linux: a sandboxed command runs without a question; an escape from the sandbox asks. In auto mode (the user picks it with shift+tab), a classifier decides instead of the user; deny rules and guards still apply.
 
 ## Git
-- Work on a branch (`git switch -c feature/...`) and merge by PR. The main-branch guard blocks commits and pushes on `main`; a repo can opt out with `git config claude.allowMain true`.
+- Work on a branch (`git switch -c feature/...`) and merge by PR. The main-branch guard blocks a write that moves `main`. Only the user can opt a repo out, in their own terminal: `git config claude.allowMain true`.
 - Commit or push only when the user asks.
 
 ## Python

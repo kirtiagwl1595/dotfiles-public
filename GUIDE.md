@@ -155,7 +155,7 @@ The `shell` step adds a block `# >>> dotfiles-public zsh >>>` to `~/.zshrc` and 
 | `lg` | `lazygit`, git in a terminal UI |
 | `gs` | `git status -sb` |
 | `py`, `act`, `venv` | `uv run python`, activate `.venv`, make a `.venv` |
-| `newproj <dir>` | A new uv project with a Jupyter kernel and the project files of `claude/scaffold.py`. For private data: `newproj <dir> --private` |
+| `newproj <dir>` | A new uv project with a Jupyter kernel and the project files of `claude/scaffold.py`. For private data, add `--private`. For a project that calls an LLM, add `--evals`. |
 | `cw <task>` | Claude in its own git worktree and branch (parallel agents) |
 | `pkgadd`, `pkgkeep`, `pkgtrials` | Shortcuts for `install.py pkg add`, `keep` and `list` |
 | `brewup`, `update_all` | Update Homebrew; update the OS, Homebrew and uv tools |
@@ -198,10 +198,10 @@ A new Python project gets these files (`claude/templates/common/` and `claude/te
 ├── pyproject.toml, uv.lock   packages (uv add ...)
 ├── src/                      code that is kept
 ├── tests/                    pytest: a smoke test and a doc test
-├── evals/                    golden examples (section 12)
+├── evals/                    golden examples, only with --evals (section 12)
 ├── notebooks/                Jupyter
 ├── data/raw/                 input data (never committed)
-└── docs/                     doc rules, design.md, decisions.md
+└── docs/                     doc rules, design.md, decisions.md, backlog.md
 ```
 
 ## One rules file for every AI tool
@@ -221,6 +221,8 @@ It never overwrites a file that has content. It marks a new file with `+` and a 
 | Option | Does |
 |---|---|
 | `--private` | For private data: adds a threat model, a folder for synthetic fixtures and a commit check that rejects data files |
+| `--evals` | Python only, for a project that calls an LLM: adds golden examples in `evals/` |
+| `--only <file>` | Adds one file of the standard, for example `docs/backlog.md`. When the repo has that doc under another name, it adds nothing and prints the `git mv` command. |
 | `--existing` | For a repo that has code: adds only the docs, the commit checks and the doc test |
 | `--check` | Prints the report and writes nothing |
 
@@ -259,12 +261,29 @@ These guards run on every OS. They start through `claude/hooks/py.sh`, which fin
 |---|---|---|
 | runs any Bash or PowerShell command | `guard_bash` | Runs the Bash checks below in one process |
 | runs `pip install` | `guard_pip` | Blocked. Says "use `uv add`". |
-| commits, pushes or merges on `main` | `guard_main_branch` | Blocked. Says "make a branch". |
+| commits, pushes or merges on `main`, or moves `main` from another branch | `guard_main_branch` | Blocked. Says "make a branch". Also blocked when a loop or a variable hides which repo the command changes: Claude then writes the path in plain words. |
 | reads or writes SSH keys, cloud or git credentials, keychains, `.env` files or `~/Documents` | `guard_secrets` | Blocked |
-| chains commands (`a && b`, `$(...)`, `bash -c`) | `guard_compound` | Checks each part against the ask and deny rules. Denies a command from the Bash tool that it cannot parse (asks for PowerShell). Asks for a forced branch delete and for a git command that skips the Git hooks. Outside the sandbox, denies a chain of steps that are not all allowed. |
+| chains commands (`a && b`, `$(...)`, `bash -c`) | `guard_compound` | Checks each part against the ask and deny rules. Denies a command from the Bash tool that it cannot parse (asks for PowerShell). Asks for a forced branch delete and for a git command that skips the Git hooks. Denies a `gh` or `glab` filter that reads the environment, because it could print a token. Outside the sandbox, denies a chain of steps that are not all allowed. |
 | writes a term from your own list into lessons, Claude memory or a `dotfiles` repo | `guard_private_terms` | Blocked. The list is `~/.config/claude/private-terms.txt`, one term per line. No file: no effect. |
 
-Opt out of the main-branch guard for one repo: `git config claude.allowMain true`.
+Opt out of the main-branch guard for one repo: `git config claude.allowMain true`. Run it in your own terminal: `guard_compound` blocks it for Claude.
+
+## Keep `main` in place in Git itself
+
+The guard reads the command that Claude types. It cannot see a `git` call inside a script, an alias or a function. The install step `protect-main` adds a Git hook for that. It needs Git 2.54 or later, and it asks first.
+
+| OS | Command, from the root of your clone |
+|---|---|
+| macOS, Linux | `python3 install.py --only protect-main` |
+| Windows | `py install.py --only protect-main` |
+
+- It stops a change, a delete or a rename of `main` and `master`, and a push to a `main` that exists on the server. It checks only commands that start inside Claude Code, also the ones that you type there with `!`. Your own terminal is free.
+- It allows the first commit of a repo, a clone, a move to a commit that `origin` already has (`git pull`), and a repo in a temp folder.
+- After a stop, `main` did not move, but files can be staged.
+- It stops mistakes, not a program that wants to get past it: `git push --no-verify` or `env -i` does.
+- After you move your clone, run the full install again.
+
+To switch it off, remove the `[include]` of `protect-main.gitconfig` from `~/.gitconfig`.
 
 The deny rules also stop Claude's file tools from editing `.git/config` and `.git/hooks/`, in the current project and in every repo below `~/git`. A Git hook runs code on each commit, so this keeps Claude from planting one. `/setup-repo` writes the same rule for a repo in another folder (section 9).
 
@@ -274,7 +293,7 @@ What each guard matches in detail: [README](README.md), section "What each guard
 
 Each block, deny or ask of a guard adds one line to a local log: the date, the hook, the guard, the kind, the session id and a short check name. The log never holds a path, a command or the reason text.
 
-At the start of a session, at most once in 7 days, you see a report of the last 7 days: denies, repeat tries, and which check asked how often. Claude does not get this text.
+At the start of a session, at most once in 7 days, you see a report of the last 7 days: denies, repeat tries, which check asked how often, and how many prompts a guard caused. Claude does not get this text.
 
 The log is `deny-log.tsv` in `~/.claude/plugins/data/safe-lean-dotfiles-public/` (Windows: `%USERPROFILE%\.claude\plugins\data\safe-lean-dotfiles-public\`). The file `deny-report-last` next to it holds the time of the last weekly report: delete it to see the report at the next start. An eval run writes nothing.
 
@@ -310,6 +329,7 @@ The advisory hooks start with `py.sh --advisory`: with no Python they do nothing
 | `after_python_edit` | Runs `ruff format` and `ruff check` on an edited `.py` file, when `ruff` is installed | yes |
 | `notify` | A desktop note when Claude finishes or waits (macOS, Linux `notify-send`, Windows toast) | yes |
 | `_deny_log` | At session start, shows you the guard report (section 6), at most once in 7 days | yes |
+| `log_prompts` | Counts the prompts that a guard caused, for the deny log. It never decides. | yes |
 | `test_gate` | Runs the repo's tests when Claude says it is done and `.py` files changed. It uses the repo's `.venv` when that has pytest, else `uv`. It runs outside the sandbox. | no: create `~/.config/claude/test-gate` |
 | `lesson_gate` | Asks once for a lesson file in `.claude/lessons/` after real work, also in a worktree that the session made and left | no: create `~/.config/claude/lesson-gate` |
 | `guard_live_checkout` | Blocks edits and file-changing git in a clone that you name as "live" | no: list the folder in `~/.config/claude/live-checkout.txt` |
@@ -326,7 +346,7 @@ An empty file is enough for `test-gate` and `lesson-gate`. To turn one off, dele
 
 | Skill | What it does |
 |---|---|
-| `/setup-repo` | Makes the current repo ready for Claude and other AI tools (`AGENTS.md`, `CLAUDE.md`) on branch `chore/claude-forward`. Asks before push and PR. A team repo gets only local, ignored files. |
+| `/setup-repo` | Makes the current repo ready for Claude and other AI tools (`AGENTS.md`, `CLAUDE.md`) on branch `chore/claude-forward`. Checks the docs, the folder rules and the action versions (section 9). Asks before push and PR. A team repo gets only local, ignored files, unless you type `--shared`. |
 | `/new-project` | A new Python or Rust project (section 5) |
 | `/token-report` | Your Claude Code token use and cost: today, the last 7 days, and each session |
 | `/staff-engineer` | For a feature or a multi-file change: read first, two options, the tests, the failure modes, then code |
@@ -375,6 +395,9 @@ For the Hugging Face skill: do not use `hf auth login`, because it saves the tok
 | `bash claude/hooks/py.sh ../repo_setup.py apply <repo-or-folder>` | Makes the changes and commits them on `chore/claude-forward`. Never pushes. |
 | `bash claude/hooks/py.sh ../repo_setup.py apply <repo-or-folder> --untrack` | Also runs `git rm --cached` on tracked personal or secret files. The files stay on disk. |
 | `bash claude/hooks/py.sh ../repo_setup.py team <repo>` | Prints the team owner (exit 0) for a team repo, nothing (exit 1) for your own repo |
+| `bash claude/hooks/py.sh ../repo_setup.py docs <repo> [--ref=<branch>]` | One line for each doc of the project standard: `✓` is in order, `!` needs a fix. Changes nothing. |
+| `bash claude/hooks/py.sh ../repo_setup.py layout <repo> [--ref=<branch>]` | Checks the folder rules: `!` is a fault, `~` a hint, `=` a fault that you accepted. Changes nothing. |
+| `bash claude/hooks/py.sh ../check_actions.py <repo>` | Checks that each action version in the GitHub workflows exists. Exit 1: one does not. Needs github.com, no login. |
 | `bash claude/hooks/py.sh ../repo_setup.py protect <repo>` | Locks `.git/hooks` and `.git/config` for Claude in a repo outside `~/git`, in the ignored `.claude/settings.local.json` of the main checkout. No commit. |
 
 On Windows, run these in Git Bash. A folder of repos works too: it sets up each repo under it.
@@ -383,8 +406,36 @@ On Windows, run these in Git Bash. A folder of repos works too: it sets up each 
 - A repo with uncommitted work is skipped.
 - A setup branch with an older setup, or built on other work, shows as stale. Do not merge a stale branch as setup. The tool never deletes or rewrites it.
 - It never pushes.
-- It notes a repo that has no `CLAUDE.md` or no `AGENTS.md`. Run `/setup-repo` there: it writes both, and it offers the project files of `scaffold.py`.
+- It names the docs that a repo lacks, and its layout faults. Run `/setup-repo` there: it offers each fix.
 - When a commit check fails, it shows the last 30 lines of the output.
+- `docs` and `layout` read commits: the default branch and the setup branch, or the one in `--ref`. So commit first.
+- `team`, `docs` and `layout` need your login on the Git server. In the sandbox it can be unknown (exit 2): run the command outside the sandbox, or set `FORGE_GIT_USER` to your user name there.
+- Python repos get the allow rules for `uv` and `ruff`. A repo of another language with a few Python helper files does not.
+
+## A repo that is not yours to set up
+
+List it in `~/.config/claude/not-mine.txt` (Windows: `%USERPROFILE%\.config\claude\not-mine.txt`): one full path in each line, `~` is allowed, and `#` starts a comment. A run over a folder of repos then makes no branch and no commit there. It still warns about tracked secret files and still locks `.git/hooks` and `.git/config`. A run for that one repo ignores the list. When the list cannot be read, the run commits nothing in any repo.
+
+## Folder rules
+
+`claude/LAYOUT-RULES.md` has 5 rules for the folders of a project. The short form:
+
+```
+<project>/
+├── AGENTS.md            the entry file, at most 60 lines
+├── docs/                what is true now, the decisions, the backlog
+├── evals/               a folder with a repeated run
+│   ├── CONTEXT.md       its inputs, steps, outputs and check
+│   ├── cases.jsonl      input: the same for each run
+│   └── output/          what a run writes
+└── docs/map/            optional: what else changes with a part
+```
+
+`/setup-repo` proposes a move only for a real fault, shows a table of the old and new paths, and waits for your yes. In a team repo it changes no shared file, unless you type `/setup-repo --shared` for that repo.
+
+The rules come from ICM, a method for workflows of AI agents. Its authors have no controlled test on code repos, so the map is optional (decision D47).
+
+## GitHub and GitLab: `forge.sh`
 
 `forge.sh` is one helper for GitHub and GitLab: `bash claude/forge.sh kind`, `auth-check`, `whoami` and `pr-create`. It reads the host from the `origin` URL, never targets `upstream`, and needs no Python. Add `--dry-run` as the first argument to print the command instead of running it.
 

@@ -83,9 +83,10 @@ The install adds to your setup. It never removes your own values. It asks before
 | `~/.zshrc`, `~/.zprofile` (only on `y`, macOS and Linux) | A `# >>> dotfiles-public zsh >>>` block that loads `shell/zsh/` from this clone. Your own lines stay. |
 | PowerShell profile (only on `y`, Windows) | A copy of `shell/powershell/Microsoft.PowerShell_profile.ps1` at the path that PowerShell reports (`$PROFILE`), also with OneDrive. |
 | `~/.vimrc`, starship, `.editorconfig`, git `delta`, status line, `CLAUDE.*.example.md` templates (each only on `y`) | A link or a copy (a copy on Windows); the old file becomes `.bak`. |
+| `~/.config/claude/protect-main.gitconfig` (only on `y`, Git 2.54 or later) | A Git hook that stops Claude Code, not you, from moving `main` or `master`, also from a script or an alias. `~/.gitconfig` gets an `[include]` of this file. |
 | macOS defaults (only on `y`, macOS) | `scripts/macos-defaults.sh`. It saves the old values first. |
 
-Run one step: `./install.sh --only <step>` (Windows: `.\install.cmd --only <step>`). Steps: `tools`, `rules`, `settings`, `git`, `plugin`, `delta`, `shell`, `statusline`, `templates`, `macos`, `packages`.
+Run one step: `./install.sh --only <step>` (Windows: `.\install.cmd --only <step>`). Steps: `tools`, `rules`, `settings`, `git`, `plugin`, `delta`, `shell`, `statusline`, `templates`, `macos`, `packages`, `protect-main`.
 
 ## How approval works
 
@@ -105,9 +106,9 @@ All guards run on every OS. They match paths in any case, with `\` or `/`, and w
 | Guard | Blocks |
 |---|---|
 | `guard_secrets` | A shell call with no command text. Reads and writes of SSH keys (the guard lets a shell read `.pub`, `known_hosts` and `config`; the Read tool still cannot, because the deny rule `Read(~/.ssh/**)` covers the whole folder), `.aws`, `.azure`, `.kube`, `.gnupg`, `.config/gh`, `.git-credentials`, `.netrc`, `.npmrc`, `.pypirc`, `.docker/config.json`, `.env` files (`.env.example` is fine), `~/Documents`, the macOS Keychain, Linux keyrings, the Windows credential folders (`AppData\...\Microsoft\Credentials`, `Protect`, `Vault`, `GitHub CLI`), and the commands `security find-generic-password -w`, `cmdkey`, `vaultcmd`, `Get-StoredCredential`, `secret-tool lookup`. |
-| `guard_compound` | Checks each part of a chain (`a && b`, `$(...)`, `bash -c`, `cmd /c`, `powershell -Command`) against the ask and deny rules. Denies a download piped into a shell (`curl x \| sh`, `irm x \| iex`). Denies a command from the Bash tool that it cannot parse; asks for one from the PowerShell tool. Asks for `powershell -EncodedCommand`, for a forced branch delete and for a git command that skips the Git hooks, in each spelling that git accepts. Asks when `uv`, `uvx` or `pipx` starts `hf` or `huggingface-cli` with a command that an ask rule lists. Outside the sandbox, denies a chain of steps that are not all allowed. |
+| `guard_compound` | Checks each part of a chain (`a && b`, `$(...)`, `bash -c`, `cmd /c`, `powershell -Command`) against the ask and deny rules. Denies a download piped into a shell (`curl x \| sh`, `irm x \| iex`). Denies a command from the Bash tool that it cannot parse; asks for one from the PowerShell tool. Asks for `powershell -EncodedCommand`, for a forced branch delete and for a git command that skips the Git hooks, in each spelling that git accepts. Asks when `uv`, `uvx` or `pipx` starts `hf` or `huggingface-cli` with a command that an ask rule lists. Denies a `gh` or `glab` filter that reads the environment (`--jq env`), and a command that switches the protection of `main` off. Outside the sandbox, denies a chain of steps that are not all allowed. |
 | `guard_pip` | `pip install`, `python -m pip install`, `py -m pip install`. Use `uv add`. |
-| `guard_main_branch` | `git commit`, `push`, `merge`, `rebase` and other history writes on `main`. Opt out per repo: `git config claude.allowMain true`. |
+| `guard_main_branch` | `git commit`, `push`, `merge`, `rebase` and other history writes on `main`, in each folder that a loop or a subshell can name. A write whose folder the guard cannot know. From any branch: a command that moves or deletes `main` (`git branch -f main`, `git update-ref`). Opt out per repo, in your own terminal: `git config claude.allowMain true`. |
 | `guard_private_terms` | Writing a term from your own list into lessons, Claude memory or a `dotfiles` repo. Your list: `~/.config/claude/private-terms.txt`, one term per line; it never goes in a repo. No file: the guard does nothing. `install.py --check` shows how many terms it blocks. |
 
 Every guard starts through `claude/hooks/py.sh`. When it finds no working Python 3.9+, it blocks the tool call (exit 2). A guard that crashes denies the call. Each block, deny and ask adds one line to the local deny log, with no path and no command text (see [docs/SETUP.md](docs/SETUP.md), section 3).
@@ -121,6 +122,7 @@ These hooks start with `py.sh --advisory`: with no Python they do nothing, so th
 | `after_python_edit` | Runs `ruff format` and `ruff check` on an edited `.py` file, when `ruff` is installed | yes |
 | `notify` | A desktop note when Claude finishes or waits (macOS, Linux `notify-send`, Windows toast) | yes |
 | `_deny_log` | At session start, shows you the guard report of the last 7 days, at most once in 7 days | yes |
+| `log_prompts` | Counts the prompts that a guard caused, for the deny log. It never decides. | yes |
 | `test_gate` | Runs the repo's tests at Stop when `.py` files changed, with the repo's `.venv` when that has pytest. It runs outside the sandbox. | no: create `~/.config/claude/test-gate` |
 | `lesson_gate` | Asks for a lesson file in `.claude/lessons/` after real work | no: create `~/.config/claude/lesson-gate` |
 | `guard_live_checkout` | Blocks edits in a clone you name as "live" | no: list it in `~/.config/claude/live-checkout.txt` |
@@ -131,7 +133,7 @@ The plugin brings these skills. In Claude Code, type the name with a `/`, or ask
 
 | Skill | What it does |
 |---|---|
-| `/setup-repo` | Makes the current repo ready for Claude and other AI tools: a project `AGENTS.md`, a `CLAUDE.md` that imports it, a managed `.gitignore` block, `.claude/settings.json` (no Bash allow rules on Windows), a quiet pytest block. It commits on `chore/claude-forward` and asks before push and PR. A team repo (its `origin` is not under your user name) gets only local, ignored files. Helpers: `claude/repo_setup.py`, `claude/scaffold.py`, `claude/forge.sh` (picks `gh` or `glab` from `origin`). |
+| `/setup-repo` | Makes the current repo ready for Claude and other AI tools: a project `AGENTS.md`, a `CLAUDE.md` that imports it, a managed `.gitignore` block, `.claude/settings.json` (no Bash allow rules on Windows), a quiet pytest block. It checks the project docs, the folder rules (`claude/LAYOUT-RULES.md`) and the action versions of the workflows, and offers each fix. It commits on `chore/claude-forward` and asks before push and PR. A team repo (its `origin` is not under your user name) gets only local, ignored files. Helpers: `claude/repo_setup.py`, `claude/scaffold.py`, `claude/forge.sh` (picks `gh` or `glab` from `origin`). |
 | `/token-report` | Your Claude Code token use and cost. |
 | `/staff-engineer` | A design-first workflow for a feature or a multi-file change: options, risks, tests, then code. |
 | `/new-project` | A new project: Python with uv (the default), or Rust when you ask for it. It adds the project files, tests and git, and asks before it creates a private repo on GitHub or GitLab. |
@@ -206,7 +208,8 @@ Do these checks in Claude Code after the restart.
 | `install.py` says `FAILED Git Bash is needed` | Windows without Git for Windows. | `winget install --id Git.Git -e`, then run the install again. |
 | Claude Code stops: the sandbox is not available (Linux) | `bubblewrap` or `socat` is missing; `sandbox.failIfUnavailable` is on. | `sudo apt install bubblewrap socat`. |
 | `<path> is not valid JSON` from `install.py` | Your `~/.claude/settings.json` has a syntax error. | Fix the file or move it away, then run the install again. |
-| `Blocked: git commit on 'main'` | The main-branch guard. | `git switch -c feature/<name>`, or opt out for this repo: `git config claude.allowMain true`. |
+| `Blocked: git commit on 'main'` | The main-branch guard. | `git switch -c feature/<name>`, or opt out for this repo, in your own terminal: `git config claude.allowMain true`. |
+| `protect-main: ...` and Git stops | Claude, or a script that it started, tried to move `main`. | Work on a branch and merge by PR. In your own terminal, Git does not stop you. |
 | `... is outside <folder>; the permissions.blockReadsOutsideWorkingDirectories setting blocks reads outside the working directories` | Claude reads only the folder it started in, and folders you add. | In Claude Code, type `/add-dir <folder>` for this session. |
 
 ## Reverse procedure
@@ -214,7 +217,7 @@ Do these checks in Claude Code after the restart.
 1. `claude plugin uninstall safe-lean@dotfiles-public`
 2. Put each `.bak` copy back: `~/.claude/CLAUDE.md.bak`, `~/.claude/settings.json.bak`, `~/.gitconfig.bak`. Without a `.bak` copy, the file did not exist before: delete it.
 3. Delete the files that the install put in `~/.claude/rules/` (for example `rust.md`), or put each `.bak` copy back.
-4. If the install set it: `git config --global --unset core.excludesFile`.
+4. If the install set it: `git config --global --unset core.excludesFile`. Git hook for `main`: remove the `[include]` of `protect-main.gitconfig` from `~/.gitconfig`, then delete `~/.config/claude/protect-main.gitconfig`.
 5. PATH: delete the `dotfiles-public PATH` block from your shell file (the `.bak` copy has the old file). Windows: Settings > System > About > Advanced system settings > Environment Variables, then remove the folder from the user `Path`.
 6. A tool or package that the install installed: remove it with the same package manager (`brew uninstall`, `winget uninstall`, `sudo apt-get remove`).
 7. Shell: delete the `dotfiles-public zsh` block from `~/.zshrc` and `~/.zprofile`. Other shell files: put the `.bak` copy back. Windows: delete the copied PowerShell profile (`$PROFILE`).

@@ -17,6 +17,10 @@ DOCS = [
     ROOT / "GUIDE.md",
     ROOT / "docs" / "SETUP.md",
     ROOT / "docs" / "decisions.md",
+    ROOT / "docs" / "README.md",
+    ROOT / "docs" / "backlog.md",
+    ROOT / "AGENTS.md",
+    ROOT / "claude" / "evals" / "CONTEXT.md",
 ]
 MARKETPLACE = json.loads(
     (ROOT / "claude" / ".claude-plugin" / "marketplace.json").read_text(
@@ -86,7 +90,7 @@ def installer_options():
 
 
 def installer_steps():
-    return set(re.search(r"--only \{([\w,]+)\}", run_help()).group(1).split(","))
+    return set(re.search(r"--only \{([\w,-]+)\}", run_help()).group(1).split(","))
 
 
 def pkg_commands():
@@ -199,7 +203,22 @@ def test_superseded_decisions_name_a_real_successor():
 def test_every_install_step_and_pkg_command_exists(doc):
     steps, subs = installer_steps(), pkg_commands()
     for line in installer_lines(doc):
-        for step in re.findall(r"--only ([a-z]+)", line):
+        for step in re.findall(r"--only ([a-z]+(?:-[a-z]+)*)", line):
             assert step in steps, f"{doc.name} names step {step}"
         for sub in re.findall(r"install\.py pkg ([a-z]+)", line):
             assert sub in subs, f"{doc.name} names pkg {sub}"
+
+
+def test_the_docs_map_lists_every_doc():
+    listed = text(ROOT / "docs" / "README.md")
+    docs = [p for p in (ROOT / "docs").iterdir() if p.suffix in (".md", ".html")]
+    assert docs
+    missing = [
+        p.name for p in docs if p.name != "README.md" and f"({p.name})" not in listed
+    ]
+    assert not missing
+
+
+def test_claude_md_imports_the_rules_for_every_tool():
+    # Claude Code skips AGENTS.md when a CLAUDE.md exists, unless that file imports it
+    assert text(ROOT / "CLAUDE.md").splitlines()[0] == "@AGENTS.md"

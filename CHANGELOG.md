@@ -4,6 +4,37 @@ What changed in each version of this repo and of the `safe-lean` plugin. Newest 
 
 To update: `git pull`, then `./install.sh` (Windows: `.\install.cmd`), then restart Claude Code.
 
+## [0.6.0] - 2026-12-28
+
+### Added
+- Install step `protect-main` (it asks first, Git 2.54 or later): a Git hook that stops Claude Code, not you, from moving `main` or `master`, also from a script, an alias or a function. Without your yes, nothing changes.
+- Folder rules for every project (`claude/LAYOUT-RULES.md`), based on ICM, the Interpretable Context Methodology. `repo_setup.py layout` checks them and changes nothing. This repo follows them too.
+- `repo_setup.py docs`: one line for each doc of the project standard, with what it needs.
+- `claude/check_actions.py`: checks that each action version in the GitHub workflows of a repo exists.
+- `/setup-repo` runs these 3 checks and offers each fix. `/setup-repo --shared` proposes a layout for one team repo, on its own branch.
+- `~/.config/claude/not-mine.txt`: repos that a run over a folder of repos does not set up.
+- `docs/backlog.md` in the project templates.
+- `scaffold.py --only <file>` adds one file of the standard.
+- The deny log also counts the prompts that a guard caused (`log_prompts.py`).
+- For this repo: `AGENTS.md`, `CLAUDE.md`, `docs/README.md` and `docs/backlog.md`.
+
+### Changed
+- `evals/` comes into a new Python project only with `--evals` (`newproj <dir> --evals`).
+- Only you can switch off the protection of `main` for a repo: run `git config claude.allowMain true` in your own terminal. The guard blocks it for Claude.
+- `repo_setup.py` gives the Python allow rules only to a Python project. A repo that already has them keeps them.
+- `repo_setup.py team` exits 2 when your login is unknown, for example in the sandbox. `SAFE_LEAN_REPOS_ALL=1` now counts only for `plan` and `apply`.
+- `writing-skills` 1.0.2: it says where raw run output and the page that explains it go.
+
+### Removed
+- The 6 empty scripts of the hooks that 0.4.0 removed.
+
+What you do: run `git pull`, then `./install.sh` (Windows: `.\install.cmd`), then restart Claude Code. The restart is necessary: a session that is still open from 0.3.0 or earlier calls the removed scripts and stops.
+
+### Security
+- A Git write in a loop, a block or a subshell is checked in each folder that it can name. Before, `for r in a b; do git -C ../$r merge x; done` could move `main`. When the guard cannot know the folder, it blocks.
+- A command that moves or deletes `main` from another branch is blocked, for example `git branch -f main` and `git update-ref`. So is a command that switches the protection off.
+- A `gh` or `glab` filter can no longer print the environment (`--jq env`). These tools run outside the sandbox, where variables such as `GH_TOKEN` are visible.
+
 ## [0.5.0] - 2026-12-26
 
 ### Added

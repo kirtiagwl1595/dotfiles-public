@@ -10,6 +10,10 @@ __pycache__/
 .claude/worktrees/
 CLAUDE.local.md
 
+# Raw output of claude/evals/run.sh
+claude/evals/results/
+claude/plugins/*/evals/results/
+
 # Your own package lists (install.py pkg add / keep)
 packages/local.json
 packages/trials.json
