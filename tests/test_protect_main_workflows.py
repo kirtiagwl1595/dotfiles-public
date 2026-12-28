@@ -679,15 +679,17 @@ def test_a_worktree_in_temp_is_judged_by_its_main_repo_outside(
 ):
     work, values = world()
     repo, wt = outside_repo(outside, work, values)
-    moved = tmp_path / "moved-wt"
+    in_temp = tmp_path / "wt"
+    # Not `worktree move`: on Windows the temp folder can be on another drive
     ok(
-        f'git -C "{repo.as_posix()}" worktree move "{wt.as_posix()}" "{moved.as_posix()}"',
+        f'git -C "{repo.as_posix()}" worktree remove "{wt.as_posix()}"; '
+        f'git -C "{repo.as_posix()}" worktree add -q "{in_temp.as_posix()}" main',
         work,
-        values,
+        {**values, "CLAUDECODE": ""},
     )
     del values["PROTECT_MAIN_IN_TEMP"]
     before = protected(repo)
-    p = sh(COMMIT, moved, values)
+    p = sh(COMMIT, in_temp, values)
     assert p.returncode != 0 and "allowMain" in p.stderr, p.stderr
     assert protected(repo) == before
 

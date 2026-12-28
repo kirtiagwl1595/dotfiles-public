@@ -51,7 +51,8 @@ def tree(folder):
     root = TEMPLATES / folder
     return {
         p.relative_to(root).as_posix(): p.read_text(encoding="utf-8")
-        for p in sorted(root.rglob("*"))
+        # As text: Windows sorts a Path without letter case, so the order would differ there
+        for p in sorted(root.rglob("*"), key=Path.as_posix)
         if p.is_file() and p.name != ".DS_Store" and "__pycache__" not in p.parts
     }
 

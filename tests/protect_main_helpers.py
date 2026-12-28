@@ -94,42 +94,80 @@ def make_home(home):
 
 
 @contextlib.contextmanager
-def unreadable(path):
-    """No other program can read the file at `path` inside this block."""
-    if (
-        WIN
-    ):  # chmod cannot take the read right away there: hold the file with no sharing
-        import ctypes
-        from ctypes import wintypes
+def no_sharing(path):
+    """Windows: open the file so that no other program can open it."""
+    import ctypes
+    from ctypes import wintypes
 
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.CreateFileW.restype = wintypes.HANDLE
-        kernel.CreateFileW.argtypes = [
-            wintypes.LPCWSTR,
-            wintypes.DWORD,
-            wintypes.DWORD,
-            wintypes.LPVOID,
-            wintypes.DWORD,
-            wintypes.DWORD,
-            wintypes.HANDLE,
-        ]
-        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-        # GENERIC_READ, no sharing, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL
-        handle = kernel.CreateFileW(str(path), 0x80000000, 0, None, 3, 0x80, None)
-        assert handle != wintypes.HANDLE(-1).value, ctypes.get_last_error()
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CreateFileW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    ]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    # GENERIC_READ, no sharing, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL
+    handle = kernel.CreateFileW(str(path), 0x80000000, 0, None, 3, 0x80, None)
+    assert handle != wintypes.HANDLE(-1).value, ctypes.get_last_error()
+    try:
+        yield
+    finally:
+        kernel.CloseHandle(handle)
+
+
+@contextlib.contextmanager
+def locked(path):
+    """Windows: lock the bytes of the file, so that another program can open it, not read it."""
+    import msvcrt
+
+    size = path.stat().st_size
+    with path.open("r+b") as f:
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, size)
         try:
             yield
         finally:
-            kernel.CloseHandle(handle)
-    else:
-        if os.geteuid() == 0:
-            pytest.skip("root reads each file")
-        mode = path.stat().st_mode
-        path.chmod(0)
-        try:
-            yield
-        finally:
-            path.chmod(mode)
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, size)
+
+
+@contextlib.contextmanager
+def no_read_right(path):
+    """macOS and Linux: take the read right away."""
+    if os.geteuid() == 0:
+        pytest.skip("root reads each file")
+    mode = path.stat().st_mode
+    path.chmod(0)
+    try:
+        yield
+    finally:
+        path.chmod(mode)
+
+
+@contextlib.contextmanager
+def unreadable(path):
+    """The sh that runs the hook cannot read the file at `path` inside this block. It proves
+    that first: else a test could pass or fail for a script that sh did read."""
+    said = []
+    for way in (no_sharing, locked) if WIN else (no_read_right,):
+        with way(path):
+            read = subprocess.run(
+                [SH, "-c", 'cat "$1"', "sh", path.as_posix()],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            if read.returncode != 0:
+                yield
+                return
+            said.append(f"{way.__name__}: sh read {len(read.stdout)} characters")
+    pytest.fail(f"no way to make {path.name} unreadable: {said}")
 
 
 def link_folder(link, target):

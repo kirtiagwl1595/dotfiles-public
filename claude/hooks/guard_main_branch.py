@@ -70,7 +70,10 @@ def native(path):
     """A path as this OS opens it. Git Bash writes C:\\x as /c/x; Windows Python does not
     know that form, and a path git cannot open would let the write through.
     Not norm(): that lowers the case, and Linux paths are case-sensitive."""
-    path = os.path.expanduser(path)
+    # `~+`, `~-` and `~name` belong to the shell. Windows Python makes a folder next to the
+    # home folder of them, which no command uses: they stay as they are, so unknown
+    if os.name != "nt" or path[1:2] in ("", "/", "\\"):
+        path = os.path.expanduser(path)
     m = re.match(r"/([a-zA-Z])(?=/|$)", path) if os.name == "nt" else None
     return f"{m[1]}:{path[2:] or '/'}" if m else path
 

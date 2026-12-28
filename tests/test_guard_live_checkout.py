@@ -5,6 +5,7 @@ clone the hook runs from. With none of them, the hook does nothing.
 """
 
 import json
+import shutil
 import subprocess
 import sys
 
@@ -226,8 +227,33 @@ def test_the_unknown_folder_message(home):
     assert "plain words" in why and "live checkout" in why
 
 
-def test_no_list_no_opinion_on_an_unknown_folder(tmp_path):
-    code, out, _ = run(
-        "guard_live_checkout.py", bash("git -C $r switch main", cwd=tmp_path), tmp_path
+@pytest.mark.parametrize(
+    "place, denied", [("main checkout", True), ("worktree", False), ("copy", False)]
+)
+def test_only_the_main_checkout_of_the_hook_counts_without_a_list(
+    tmp_path, place, denied
+):
+    """From a copy of the hooks: the checkout of this test run can be a worktree or not."""
+    clone = tmp_path / "of-the-hook"
+    shutil.copytree(
+        HOOKS, clone / "claude" / "hooks", ignore=shutil.ignore_patterns("__pycache__")
     )
-    assert (code, out) == (0, "")
+    if place == "main checkout":
+        (clone / ".git").mkdir()
+    elif place == "worktree":
+        (clone / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    p = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            str(clone / "claude" / "hooks" / "guard_live_checkout.py"),
+        ],
+        input=json.dumps(bash("git -C $r switch main", cwd=tmp_path)),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        env=env_for(tmp_path),
+    )
+    assert p.returncode == 0, p.stderr
+    assert ('"deny"' in p.stdout) is denied, p.stdout
