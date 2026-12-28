@@ -47,9 +47,10 @@ def home(tmp_path, first_home):
         text = link.read_text(encoding="utf-8")
         old = first_home.resolve().as_posix()
         assert old in text, text
-        link.write_text(
-            text.replace(old, tmp_path.resolve().as_posix()), encoding="utf-8"
-        )
+        # "r+", not "w": Git hides this .git file on Windows, and Windows then refuses "w"
+        with open(link, "r+", encoding="utf-8", newline="\n") as f:
+            f.write(text.replace(old, tmp_path.resolve().as_posix()))
+            f.truncate()
     config = tmp_path / ".config" / "claude"
     config.mkdir(parents=True)
     (config / "live-checkout.txt").write_text(

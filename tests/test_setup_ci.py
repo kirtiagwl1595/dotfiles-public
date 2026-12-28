@@ -360,6 +360,9 @@ def test_a_new_project_pushes_through_the_local_ci(tmp_path):
     git(tmp_path, "init", "-q", "--bare", str(remote))
     root.mkdir()
     git(root, "init", "-q", "-b", "feature/x")
+    # A CI runner has no Git identity
+    git(root, "config", "user.name", "t")
+    git(root, "config", "user.email", "t@example.com")
     git(root, "remote", "add", "origin", remote.as_posix())
     assert scaffold("other", root).returncode == 0
     # Only the local hook: the others would be downloaded, and the test needs no network
