@@ -17,19 +17,39 @@ def git(repo, *args):
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
 
 
-@pytest.fixture
-def home(tmp_path):
-    """A home with a live checkout (listed in the config), a worktree of it, and another repo."""
-    live, other = tmp_path / "clone", tmp_path / "other"
+@pytest.fixture(scope="module")
+def first_home(tmp_path_factory):
+    top = tmp_path_factory.mktemp("first-home")
+    live, other = top / "clone", top / "other"
     for repo in (live, other):
         (repo / "src").mkdir(parents=True)
         (repo / "src" / "a.txt").write_text("a\n", encoding="utf-8")
         git(repo, "init", "-q", "-b", "work")
         git(repo, "config", "user.name", "t")
         git(repo, "config", "user.email", "t@example.com")
+        # A module fixture runs before the per-test setup that turns these off
+        git(repo, "config", "commit.gpgsign", "false")
+        git(repo, "config", "maintenance.auto", "false")
         git(repo, "add", "-A")
         git(repo, "commit", "-qm", "init")
     git(live, "worktree", "add", "-q", "-b", "wt", ".claude/worktrees/wt")
+    return top
+
+
+@pytest.fixture
+def home(tmp_path, first_home):
+    """A home with a live checkout (listed in the config), a worktree of it, and another repo.
+    A copy: faster than 13 calls of git for each test."""
+    shutil.copytree(first_home, tmp_path, dirs_exist_ok=True)
+    live = tmp_path / "clone"
+    # The 2 files that join a worktree to its repo hold full paths
+    for link in (live / ".git/worktrees/wt/gitdir", live / ".claude/worktrees/wt/.git"):
+        text = link.read_text(encoding="utf-8")
+        old = first_home.resolve().as_posix()
+        assert old in text, text
+        link.write_text(
+            text.replace(old, tmp_path.resolve().as_posix()), encoding="utf-8"
+        )
     config = tmp_path / ".config" / "claude"
     config.mkdir(parents=True)
     (config / "live-checkout.txt").write_text(

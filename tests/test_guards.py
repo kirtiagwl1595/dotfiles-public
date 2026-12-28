@@ -203,21 +203,25 @@ def git(repo, *a):
     subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
 
 
-@pytest.fixture
-def repo(tmp_path):
-    git(tmp_path, "init", "-q", "-b", "main")
+@pytest.fixture(scope="module")
+def repo_on_main(tmp_path_factory):
+    """A repo with one commit. The tests copy it: a copy is faster than init and commit."""
+    top = tmp_path_factory.mktemp("repo-on-main")
+    # No template: its sample hooks are most of the files, and no test reads them
+    git(top, "init", "-q", "--template=", "-b", "main")
     git(
-        tmp_path,
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "commit",
-        "-q",
-        "--allow-empty",
-        "-m",
-        "init",
+        top,
+        *("-c", "user.name=t", "-c", "user.email=t@t"),
+        # A module fixture runs before the per-test setup that turns signing off
+        *("-c", "commit.gpgsign=false", "-c", "maintenance.auto=false"),
+        *("commit", "-q", "--allow-empty", "-m", "init"),
     )
+    return top
+
+
+@pytest.fixture
+def repo(tmp_path, repo_on_main):
+    shutil.copytree(repo_on_main, tmp_path, dirs_exist_ok=True)
     return tmp_path
 
 
@@ -565,7 +569,7 @@ def test_guard_bash_blocks_when_a_guard_cannot_load(tmp_path, sibling):
 
 # ── writes in loops, blocks and subshells ───────────────────────────────────
 @pytest.fixture(scope="module")
-def work_template(tmp_path_factory):
+def work_template(tmp_path_factory, repo_on_main):
     """A folder that is no repo, with two repos on main and two on a feature branch."""
     root = tmp_path_factory.mktemp("work-template")
     for name, branch in [
@@ -574,16 +578,9 @@ def work_template(tmp_path_factory):
         ("f1", "feature/x"),
         ("f2", "feature/x"),
     ]:
-        repo = root / name
-        repo.mkdir(parents=True)
-        git(repo, "init", "-q", "--template=", "-b", branch)
-        git(
-            repo,
-            *("-c", "user.name=t", "-c", "user.email=t@t"),
-            # A module fixture runs before the per-test setup that turns signing off
-            *("-c", "commit.gpgsign=false"),
-            *("commit", "-q", "--allow-empty", "-m", "init"),
-        )
+        shutil.copytree(repo_on_main, root / name)
+        if branch != "main":
+            git(root / name, "branch", "-m", branch)
     return root
 
 

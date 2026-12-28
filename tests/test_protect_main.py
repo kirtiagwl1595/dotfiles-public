@@ -74,10 +74,19 @@ class World:
         self.ok("add", name, cwd=cwd)
         self.ok("commit", "-qm", name, cwd=cwd)
 
-    def make(self):
+    def make(self, like=None):
         """`repo`, a clone of `up.git`: main is one commit behind branch `ahead`."""
         self.up = self.root / "up.git"
         self.repo = self.root / "repo"
+        if like:  # a copy of another world: much faster than 14 calls of git
+            shutil.copytree(like.up, self.up)
+            shutil.copytree(like.repo, self.repo)
+            config = self.repo / ".git" / "config"
+            text = config.read_text(encoding="utf-8")
+            assert text.count(like.up.as_posix()) == 1
+            text = text.replace(like.up.as_posix(), self.up.as_posix())
+            config.write_text(text, encoding="utf-8")
+            return self
         self.ok("init", "-q", "--bare", self.up.as_posix(), cwd=self.root)
         self.ok("clone", "-q", self.up.as_posix(), "repo", cwd=self.root)
         self.commit("one")  # the first commit of a repo passes
@@ -88,9 +97,14 @@ class World:
         return self
 
 
+@pytest.fixture(scope="module")
+def first_world(tmp_path_factory):
+    return World(tmp_path_factory.mktemp("first-world"), GITS[0]).make()
+
+
 @pytest.fixture
-def world(tmp_path):
-    return World(tmp_path, GITS[0]).make()
+def world(tmp_path, first_world):
+    return World(tmp_path, GITS[0]).make(like=first_world)
 
 
 # ── refused ─────────────────────────────────────────────────────────────────
