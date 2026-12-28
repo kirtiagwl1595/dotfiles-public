@@ -296,7 +296,7 @@ def test_ci_local_names_a_temp_file_failure_not_a_check(tmp_path):
         [BASH, str(CI_LOCAL)], env={**os.environ, "TMPDIR": str(tmp_path / "missing")}
     )
     assert code != 0
-    assert "temp file" in out and "ruff" not in out and "pin" not in out
+    assert "cannot make a temp file" in out and "Fix it" not in out
 
 
 def test_ci_local_warns_when_local_ruff_differs_from_the_ci_pin(tmp_path):
@@ -350,38 +350,44 @@ def test_ci_local_runs_the_checks_at_the_same_time(tmp_path):
     assert p.returncode == 0, p.stdout + p.stderr
 
 
-def test_ci_local_reports_every_failed_check_and_keeps_its_log(tmp_path):
+def test_ci_local_reports_every_failed_check_with_its_log(tmp_path):
     checks = ["echo log-$((1+1)); false", "true", "echo log-$((2+2)) >&2; exit 3"]
     p = run_fake_ci(tmp_path, checks)
     assert p.returncode == 1
     lines = p.stdout.splitlines()
     for line, check, result in zip(lines, checks, ["FAILED", "ok", "FAILED"]):
-        assert re.fullmatch(rf"{re.escape(check)}\s+{result}", line), line
+        assert re.fullmatch(rf"{re.escape(check)}\s+{result} \d+s", line), line
     assert lines[len(checks) :] == ["log-2", "log-4"]
     assert "checks passed" not in p.stdout
-    logs = re.findall(r"\(log: (.+?)\)", p.stderr)
-    assert [Path(x).read_text(encoding="utf-8") for x in logs] == ["log-2\n", "log-4\n"]
+    assert p.stderr.count(" failed. Fix it") == 2
+    assert not list((tmp_path / "tmp").iterdir())
 
 
 def test_ci_local_leaves_no_file_when_every_check_passes(tmp_path):
     p = run_fake_ci(tmp_path, ["true", "echo quiet"])
     assert p.returncode == 0, p.stderr
-    assert p.stdout.splitlines()[-1] == "ci-local: all checks passed"
-    assert "quiet" not in p.stdout.splitlines() and "SKIPPED" not in p.stdout
+    assert p.stdout.splitlines()[-1].startswith("ci-local: all 2 checks passed in ")
+    assert "quiet" not in p.stdout.splitlines()
     assert not list((tmp_path / "tmp").iterdir())
 
 
-def test_ci_local_says_when_the_private_term_check_was_skipped(tmp_path):
-    # The line pytest -rs prints for test_no_private_term: a skip must not look like a pass
-    message = re.search(
-        r'pytest\.skip\("([^"]*private terms file[^"]*)"\)',
-        (ROOT / "tests" / "test_public_content.py").read_text(encoding="utf-8"),
-    ).group(1)
-    line = f"SKIPPED [1] tests/test_public_content.py:1: {message}"
-    p = run_fake_ci(tmp_path, [f"echo {shlex.quote(line)}"])
+@pytest.mark.parametrize(
+    "terms, warned",
+    [(None, True), ("# only a comment\n\n", True), ("# names\nacme\n", False)],
+)
+def test_ci_local_says_when_no_private_term_is_checked(tmp_path, terms, warned):
+    """pytest skips that test then, and a skip must not look like a pass."""
+    cmd, env = fake_ci(tmp_path, ["true"])
+    path = tmp_path / "terms.txt"
+    if terms is not None:
+        path.write_text(terms, encoding="utf-8")
+    env["PRIVATE_TERMS_FILE"] = str(path)
+    p = subprocess.run(
+        cmd, env=env, capture_output=True, text=True, check=False, timeout=60
+    )
     assert p.returncode == 0, p.stderr
-    assert "test_no_private_term was SKIPPED" in p.stdout
-    # Without -rs, pytest does not print the reason and the warning stays silent
+    assert ("does NOT check for private terms" in p.stderr) is warned
+    # With -rs, CI prints the reason of each skipped test
     (suite,) = [c for c in yml_checks() if "pytest" in c]
     assert " -rs " in suite
 

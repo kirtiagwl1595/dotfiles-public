@@ -133,10 +133,10 @@ The plugin brings these skills. In Claude Code, type the name with a `/`, or ask
 
 | Skill | What it does |
 |---|---|
-| `/setup-repo` | Makes the current repo ready for Claude and other AI tools: a project `AGENTS.md`, a `CLAUDE.md` that imports it, a managed `.gitignore` block, `.claude/settings.json` (no Bash allow rules on Windows), a quiet pytest block. It checks the project docs, the folder rules (`claude/LAYOUT-RULES.md`) and the action versions of the workflows, and offers each fix. It commits on `chore/claude-forward` and asks before push and PR. A team repo (its `origin` is not under your user name) gets only local, ignored files. Helpers: `claude/repo_setup.py`, `claude/scaffold.py`, `claude/forge.sh` (picks `gh` or `glab` from `origin`). |
+| `/setup-repo` | Makes the current repo ready for Claude and other AI tools: a project `AGENTS.md`, a `CLAUDE.md` that imports it, a managed `.gitignore` block, `.claude/settings.json` (no Bash allow rules on Windows), a quiet pytest block. It checks the project docs, the folder rules (`claude/LAYOUT-RULES.md`), the action versions of the workflows and the local CI, and offers each fix. It commits on `chore/claude-forward` and asks before push and PR. A team repo (its `origin` is not under your user name) gets only local, ignored files. Helpers: `claude/repo_setup.py`, `claude/scaffold.py`, `claude/forge.sh` (picks `gh` or `glab` from `origin`). |
 | `/token-report` | Your Claude Code token use and cost. |
 | `/staff-engineer` | A design-first workflow for a feature or a multi-file change: options, risks, tests, then code. |
-| `/new-project` | A new project: Python with uv (the default), or Rust when you ask for it. It adds the project files, tests and git, and asks before it creates a private repo on GitHub or GitLab. |
+| `/new-project` | A new project: Python with uv (the default), or Rust when you ask for it. It adds the project files, tests, git and a local CI that runs before each push, and asks before it creates a private repo on GitHub or GitLab. |
 | `/rdf-check` | Validates RDF files and runs SPARQL on them with Apache Jena. Install Jena: `scripts/install-jena.sh` (Windows: `scripts/install-jena.ps1`). |
 
 The agent `second-opinion` is also in the plugin. It reads files and does not edit them. Claude starts it before you approve a plan and when a failure keeps coming back. To start it yourself, type "get a second opinion on this plan".
@@ -225,7 +225,7 @@ Do these checks in Claude Code after the restart.
 
 ## Development
 
-- Tests: `uv run --no-project --with pytest --with pytest-xdist pytest -q -n auto --dist worksteal tests`. They use a fake home folder; they never touch your real `~/.claude` or `~/.gitconfig`.
+- Tests: `uv run --no-project --with pytest --with pytest-xdist --with pre-commit pytest -q -n auto --dist worksteal tests`. They use a fake home folder; they never touch your real `~/.claude` or `~/.gitconfig`.
 - Lint: `uvx ruff@0.17.2 check . && uvx ruff@0.17.2 format --check .`
 - CI runs both, and `install.py --check`, on Windows, Ubuntu and macOS for each commit of a PR and for each push to `main`. For a branch with no PR: `gh workflow run test.yml --ref <branch>`.
 

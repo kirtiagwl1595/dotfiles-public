@@ -194,7 +194,9 @@ A new Python project gets these files (`claude/templates/common/` and `claude/te
 ├── .claude/settings.json     project permissions (not on native Windows)
 ├── README.md
 ├── .github/                  pull request template
-├── .pre-commit-config.yaml   ruff, key checks, gitleaks and pytest before each commit
+├── .pre-commit-config.yaml   ruff, key checks, gitleaks and pytest before each commit; the local CI before each push
+├── .gitattributes            shell scripts keep LF line ends, also on Windows
+├── scripts/ci-local.sh       the local CI: all checks at the same time
 ├── pyproject.toml, uv.lock   packages (uv add ...)
 ├── src/                      code that is kept
 ├── tests/                    pytest: a smoke test and a doc test
@@ -224,11 +226,33 @@ It never overwrites a file that has content. It marks a new file with `+` and a 
 | `--evals` | Python only, for a project that calls an LLM: adds golden examples in `evals/` |
 | `--only <file>` | Adds one file of the standard, for example `docs/backlog.md`. When the repo has that doc under another name, it adds nothing and prints the `git mv` command. |
 | `--existing` | For a repo that has code: adds only the docs, the commit checks and the doc test |
+| `--ci` | Adds only the local CI (next section). It also takes the kind `node`. |
 | `--check` | Prints the report and writes nothing |
 
 On native Windows it writes no `.claude/settings.json`: there is no sandbox, so its allow rules would run commands with no question.
 
 The commit checks start after `uvx pre-commit install`. They need `gitleaks` on PATH: it is in the `dev-checks` package group (section 4).
+
+## The local CI of a project
+
+`scripts/ci-local.sh` runs the lint, the type check, the tests and the build of a project at the same time, on your computer. The `ci-local` hook starts it before each `git push`, and a check that fails stops the push. A new project has it. For a project that exists, use `/setup-repo`, or run this from the root of your clone:
+
+```
+bash claude/hooks/py.sh ../scaffold.py <python|rust|node|other> <dir> --ci
+```
+
+| Task | How |
+|---|---|
+| Turn it on, once for each clone | `uvx pre-commit install --allow-missing-config` |
+| Run it with no push | `bash scripts/ci-local.sh` |
+| Add or remove a check | Change the list `CHECKS` at the top of the script. While the list is empty, each push stops. |
+| Skip it one time | `git push --no-verify` |
+| Run it on a Git server too | Add `--server github` or `--server gitlab` to the command above. The job calls the same script. |
+| Use it in a team repo | Add `--team`. It writes only `.claude/ci-local.sh`, which Git ignores. No hook runs it. |
+
+- The Python list needs `uv.lock` and the packages `ruff`, `pytest` and `pytest-xdist`. The command names what is missing.
+- On Windows, the script runs in the Bash that Git for Windows brings.
+- The GitLab file has not run on a GitLab server yet. Check it with `glab ci lint` before you trust it.
 
 ## Rust
 
@@ -397,6 +421,7 @@ For the Hugging Face skill: do not use `hf auth login`, because it saves the tok
 | `bash claude/hooks/py.sh ../repo_setup.py team <repo>` | Prints the team owner (exit 0) for a team repo, nothing (exit 1) for your own repo |
 | `bash claude/hooks/py.sh ../repo_setup.py docs <repo> [--ref=<branch>]` | One line for each doc of the project standard: `✓` is in order, `!` needs a fix. Changes nothing. |
 | `bash claude/hooks/py.sh ../repo_setup.py layout <repo> [--ref=<branch>]` | Checks the folder rules: `!` is a fault, `~` a hint, `=` a fault that you accepted. Changes nothing. |
+| `bash claude/hooks/py.sh ../repo_setup.py ci <repo> [--ref=<branch>]` | Checks the local CI: the script, its hook, and if this clone has the hook. Changes nothing. |
 | `bash claude/hooks/py.sh ../check_actions.py <repo>` | Checks that each action version in the GitHub workflows exists. Exit 1: one does not. Needs github.com, no login. |
 | `bash claude/hooks/py.sh ../repo_setup.py protect <repo>` | Locks `.git/hooks` and `.git/config` for Claude in a repo outside `~/git`, in the ignored `.claude/settings.local.json` of the main checkout. No commit. |
 
@@ -408,8 +433,8 @@ On Windows, run these in Git Bash. A folder of repos works too: it sets up each 
 - It never pushes.
 - It names the docs that a repo lacks, and its layout faults. Run `/setup-repo` there: it offers each fix.
 - When a commit check fails, it shows the last 30 lines of the output.
-- `docs` and `layout` read commits: the default branch and the setup branch, or the one in `--ref`. So commit first.
-- `team`, `docs` and `layout` need your login on the Git server. In the sandbox it can be unknown (exit 2): run the command outside the sandbox, or set `FORGE_GIT_USER` to your user name there.
+- `docs`, `layout` and `ci` read commits: the default branch and the setup branch, or the one in `--ref`. So commit first.
+- `team`, `docs`, `layout` and `ci` need your login on the Git server. In the sandbox it can be unknown (exit 2): run the command outside the sandbox, or set `FORGE_GIT_USER` to your user name there.
 - Python repos get the allow rules for `uv` and `ruff`. A repo of another language with a few Python helper files does not.
 
 ## A repo that is not yours to set up
@@ -507,18 +532,18 @@ All scripts are in `scripts/`. Run them from the root of your clone.
 | `scripts/skill-zip.sh <skill>` | Packs one skill into a zip to upload to claude.ai | all (Python) |
 | `scripts/check-package-names.sh <manager>` | Reports package names that a manager does not know | macOS, Linux, Git Bash |
 | `scripts/bench-shell.sh` | Times your login zsh | macOS, Linux |
-| `scripts/ci-local.sh` | Runs the checks of the CI workflow on your computer, all at the same time, before you push. It reports every failure and keeps the log of a failed check. | macOS, Linux, Git Bash |
+| `scripts/ci-local.sh` | Runs the checks of the CI workflow on your computer, all at the same time, before you push. It prints the output of each check that fails. | macOS, Linux, Git Bash |
 | `scripts/check-private.py` | Looks for your private terms, name, email and home path in each commit that `origin/main` does not have, also in its author and committer. `--text <file>` reads the text of a PR too. Exit 2 means that the check did not run. | all (Python) |
 
 # 14. Run the tests of this repo
 
 | Task | Command |
 |---|---|
-| Tests | `uv run --no-project --with pytest --with pytest-xdist pytest -q -n auto --dist worksteal tests` |
+| Tests | `uv run --no-project --with pytest --with pytest-xdist --with pre-commit pytest -q -n auto --dist worksteal tests` |
 | Lint and format check | `uvx ruff@0.17.2 check .` and `uvx ruff@0.17.2 format --check .` |
 | Both, as CI does | `scripts/ci-local.sh` |
 
-If `scripts/ci-local.sh` says that the private-terms test was skipped, that run did not check for private terms. Run `python3 scripts/check-private.py` outside the sandbox before a push: it also reads the older commits of your branch.
+If `scripts/ci-local.sh` says that there is no readable private terms file, that run did not check for private terms. Run `python3 scripts/check-private.py` outside the sandbox before a push: it also reads the older commits of your branch.
 
 Change a guard: write a test first, run the tests, raise `version` in `claude/.claude-plugin/plugin.json`, add a dated section to `CHANGELOG.md`, commit, then run `claude plugin update safe-lean@dotfiles-public`. Claude Code copies a plugin once for each version: without a version change, the old guards keep running.
 

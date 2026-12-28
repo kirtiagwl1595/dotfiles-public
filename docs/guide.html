@@ -110,6 +110,7 @@ project</a>
 <ul>
 <li><a href="#one-rules-file-for-every-ai-tool" id="toc-one-rules-file-for-every-ai-tool">One rules file for every AI
 tool</a></li>
+<li><a href="#the-local-ci-of-a-project" id="toc-the-local-ci-of-a-project">The local CI of a project</a></li>
 <li><a href="#rust" id="toc-rust">Rust</a></li>
 </ul></li>
 <li><a href="#what-the-guards-do-for-you" id="toc-what-the-guards-do-for-you">6. What the guards do for you</a>
@@ -713,7 +714,9 @@ Jupyter kernel and writes the project files.</li>
 ├── .claude/settings.json     project permissions (not on native Windows)
 ├── README.md
 ├── .github/                  pull request template
-├── .pre-commit-config.yaml   ruff, key checks, gitleaks and pytest before each commit
+├── .pre-commit-config.yaml   ruff, key checks, gitleaks and pytest before each commit; the local CI before each push
+├── .gitattributes            shell scripts keep LF line ends, also on Windows
+├── scripts/ci-local.sh       the local CI: all checks at the same time
 ├── pyproject.toml, uv.lock   packages (uv add ...)
 ├── src/                      code that is kept
 ├── tests/                    pytest: a smoke test and a doc test
@@ -771,6 +774,11 @@ name, it adds nothing and prints the <code>git mv</code> command.</td>
 the doc test</td>
 </tr>
 <tr>
+<td><code>--ci</code></td>
+<td>Adds only the local CI (next section). It also takes the kind
+<code>node</code>.</td>
+</tr>
+<tr>
 <td><code>--check</code></td>
 <td>Prints the report and writes nothing</td>
 </tr>
@@ -782,6 +790,65 @@ question.</p>
 <p>The commit checks start after <code>uvx pre-commit install</code>.
 They need <code>gitleaks</code> on PATH: it is in the
 <code>dev-checks</code> package group (section 4).</p>
+<h2 id="the-local-ci-of-a-project">The local CI of a project</h2>
+<p><code>scripts/ci-local.sh</code> runs the lint, the type check, the
+tests and the build of a project at the same time, on your computer. The
+<code>ci-local</code> hook starts it before each <code>git push</code>,
+and a check that fails stops the push. A new project has it. For a
+project that exists, use <code>/setup-repo</code>, or run this from the
+root of your clone:</p>
+<pre><code>bash claude/hooks/py.sh ../scaffold.py &lt;python|rust|node|other&gt; &lt;dir&gt; --ci</code></pre>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>Task</th>
+<th>How</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Turn it on, once for each clone</td>
+<td><code>uvx pre-commit install --allow-missing-config</code></td>
+</tr>
+<tr>
+<td>Run it with no push</td>
+<td><code>bash scripts/ci-local.sh</code></td>
+</tr>
+<tr>
+<td>Add or remove a check</td>
+<td>Change the list <code>CHECKS</code> at the top of the script. While
+the list is empty, each push stops.</td>
+</tr>
+<tr>
+<td>Skip it one time</td>
+<td><code>git push --no-verify</code></td>
+</tr>
+<tr>
+<td>Run it on a Git server too</td>
+<td>Add <code>--server github</code> or <code>--server gitlab</code> to
+the command above. The job calls the same script.</td>
+</tr>
+<tr>
+<td>Use it in a team repo</td>
+<td>Add <code>--team</code>. It writes only
+<code>.claude/ci-local.sh</code>, which Git ignores. No hook runs
+it.</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>The Python list needs <code>uv.lock</code> and the packages
+<code>ruff</code>, <code>pytest</code> and <code>pytest-xdist</code>.
+The command names what is missing.</li>
+<li>On Windows, the script runs in the Bash that Git for Windows
+brings.</li>
+<li>The GitLab file has not run on a GitLab server yet. Check it with
+<code>glab ci lint</code> before you trust it.</li>
+</ul>
 <h2 id="rust">Rust</h2>
 <p>Rust is an option for a new project. Python stays the default. Ask
 for it, for example “start a new Rust project called log-filter”. You
@@ -1262,6 +1329,11 @@ order, <code>!</code> needs a fix. Changes nothing.</td>
 hint, <code>=</code> a fault that you accepted. Changes nothing.</td>
 </tr>
 <tr>
+<td><code>bash claude/hooks/py.sh ../repo_setup.py ci &lt;repo&gt; [--ref=&lt;branch&gt;]</code></td>
+<td>Checks the local CI: the script, its hook, and if this clone has the
+hook. Changes nothing.</td>
+</tr>
+<tr>
 <td><code>bash claude/hooks/py.sh ../check_actions.py &lt;repo&gt;</code></td>
 <td>Checks that each action version in the GitHub workflows exists. Exit
 1: one does not. Needs github.com, no login.</td>
@@ -1291,13 +1363,13 @@ rewrites it.</li>
 <code>/setup-repo</code> there: it offers each fix.</li>
 <li>When a commit check fails, it shows the last 30 lines of the
 output.</li>
-<li><code>docs</code> and <code>layout</code> read commits: the default
-branch and the setup branch, or the one in <code>--ref</code>. So commit
-first.</li>
-<li><code>team</code>, <code>docs</code> and <code>layout</code> need
-your login on the Git server. In the sandbox it can be unknown (exit 2):
-run the command outside the sandbox, or set <code>FORGE_GIT_USER</code>
-to your user name there.</li>
+<li><code>docs</code>, <code>layout</code> and <code>ci</code> read
+commits: the default branch and the setup branch, or the one in
+<code>--ref</code>. So commit first.</li>
+<li><code>team</code>, <code>docs</code>, <code>layout</code> and
+<code>ci</code> need your login on the Git server. In the sandbox it can
+be unknown (exit 2): run the command outside the sandbox, or set
+<code>FORGE_GIT_USER</code> to your user name there.</li>
 <li>Python repos get the allow rules for <code>uv</code> and
 <code>ruff</code>. A repo of another language with a few Python helper
 files does not.</li>
@@ -1558,8 +1630,8 @@ before big changes</td>
 <tr>
 <td><code>scripts/ci-local.sh</code></td>
 <td>Runs the checks of the CI workflow on your computer, all at the same
-time, before you push. It reports every failure and keeps the log of a
-failed check.</td>
+time, before you push. It prints the output of each check that
+fails.</td>
 <td>macOS, Linux, Git Bash</td>
 </tr>
 <tr>
@@ -1587,7 +1659,7 @@ too. Exit 2 means that the check did not run.</td>
 <tbody>
 <tr>
 <td>Tests</td>
-<td><code>uv run --no-project --with pytest --with pytest-xdist pytest -q -n auto --dist worksteal tests</code></td>
+<td><code>uv run --no-project --with pytest --with pytest-xdist --with pre-commit pytest -q -n auto --dist worksteal tests</code></td>
 </tr>
 <tr>
 <td>Lint and format check</td>
@@ -1600,8 +1672,8 @@ too. Exit 2 means that the check did not run.</td>
 </tr>
 </tbody>
 </table>
-<p>If <code>scripts/ci-local.sh</code> says that the private-terms test
-was skipped, that run did not check for private terms. Run
+<p>If <code>scripts/ci-local.sh</code> says that there is no readable
+private terms file, that run did not check for private terms. Run
 <code>python3 scripts/check-private.py</code> outside the sandbox before
 a push: it also reads the older commits of your branch.</p>
 <p>Change a guard: write a test first, run the tests, raise

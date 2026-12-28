@@ -1,0 +1,35 @@
+# Runs the same checks as the Git hook on your computer: scripts/ci-local.sh. Change the checks there.
+workflow:
+  auto_cancel:
+    on_new_commit: interruptible  # a new push stops the older pipeline
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+checks:
+  image: ghcr.io/astral-sh/uv:python3.12-trixie <!-- if python -->
+  image: rust:1 <!-- if rust -->
+  image: node:24 <!-- if node -->
+  image: debian:stable  # Planned (M1): an image with Bash and the tools of this language <!-- if other -->
+  interruptible: true
+  timeout: 15 minutes
+  variables: <!-- if python -->
+    UV_LINK_MODE: copy  # the runner mounts the cache and the code apart <!-- if python -->
+    UV_CACHE_DIR: $CI_PROJECT_DIR/.uv-cache <!-- if python -->
+  variables: <!-- if rust -->
+    CARGO_HOME: $CI_PROJECT_DIR/.cargo-home <!-- if rust -->
+  cache: <!-- if known -->
+    key: <!-- if known -->
+      files: [uv.lock] <!-- if python -->
+      files: [Cargo.lock] <!-- if rust -->
+      files: [package-lock.json] <!-- if node -->
+    paths: [.uv-cache/] <!-- if python -->
+    paths: [.cargo-home/registry/, target/] <!-- if rust -->
+    paths: [.npm/] <!-- if node -->
+  before_script: <!-- if rust -->
+    - rustup component add rustfmt clippy <!-- if rust -->
+  before_script: <!-- if node -->
+    - npm ci --cache .npm --prefer-offline <!-- if node -->
+  script:
+    - bash scripts/ci-local.sh
+  after_script: <!-- if python -->
+    - uv cache prune --ci <!-- if python -->

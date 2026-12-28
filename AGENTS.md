@@ -9,7 +9,7 @@ A Claude Code and Git starter setup for macOS, Linux and native Windows: safety 
 - `scripts/`: helpers that a person starts. `tests/`: pytest for all of it.
 
 ## Commands
-- Test: `uv run --no-project --with pytest --with pytest-xdist pytest -q -n auto --dist worksteal tests`
+- Test: `uv run --no-project --with pytest --with pytest-xdist --with pre-commit pytest -q -n auto --dist worksteal tests`
 - Lint and format check: `uvx ruff@0.17.2 check .` and `uvx ruff@0.17.2 format --check .`
 - All CI checks at once, before a push: `scripts/ci-local.sh`
 - Private names in the commits of this branch: `python3 scripts/check-private.py` (exit 2: it did not run)

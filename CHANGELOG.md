@@ -11,7 +11,8 @@ To update: `git pull`, then `./install.sh` (Windows: `.\install.cmd`), then rest
 - Folder rules for every project (`claude/LAYOUT-RULES.md`), based on ICM, the Interpretable Context Methodology. `repo_setup.py layout` checks them and changes nothing. This repo follows them too.
 - `repo_setup.py docs`: one line for each doc of the project standard, with what it needs.
 - `claude/check_actions.py`: checks that each action version in the GitHub workflows of a repo exists.
-- `/setup-repo` runs these 3 checks and offers each fix. `/setup-repo --shared` proposes a layout for one team repo, on its own branch.
+- A local CI for every project: `scripts/ci-local.sh` runs all checks at the same time, and a Git hook starts it before each push. New projects have it. `scaffold.py --ci` adds it to a repo, with `--server github` or `--server gitlab` for a job that calls the same script, and `--team` for a file that Git ignores. `repo_setup.py ci` checks it. The GitLab job has not run on a server yet.
+- `/setup-repo` runs these 4 checks and offers each fix. `/setup-repo --shared` proposes a layout for one team repo, on its own branch.
 - `~/.config/claude/not-mine.txt`: repos that a run over a folder of repos does not set up.
 - `docs/backlog.md` in the project templates.
 - `scaffold.py --only <file>` adds one file of the standard.
@@ -19,11 +20,12 @@ To update: `git pull`, then `./install.sh` (Windows: `.\install.cmd`), then rest
 - For this repo: `AGENTS.md`, `CLAUDE.md`, `docs/README.md` and `docs/backlog.md`.
 
 ### Changed
+- `uvx pre-commit install` in a new project also turns on the hook for `git push`. New Python projects get `pytest-xdist`, which runs the tests in parallel.
 - `evals/` comes into a new Python project only with `--evals` (`newproj <dir> --evals`).
 - Only you can switch off the protection of `main` for a repo: run `git config claude.allowMain true` in your own terminal. The guard blocks it for Claude.
 - `repo_setup.py` gives the Python allow rules only to a Python project. A repo that already has them keeps them.
 - `repo_setup.py team` exits 2 when your login is unknown, for example in the sandbox. `SAFE_LEAN_REPOS_ALL=1` now counts only for `plan` and `apply`.
-- For this repo: CI runs once for each commit of a PR, not twice, and splits the Windows tests into parallel jobs.
+- For this repo: CI runs once for each commit of a PR, not twice, and splits the Windows tests into parallel jobs. The tests also need `pre-commit`: the test command in `AGENTS.md` brings it.
 - `writing-skills` 1.0.2: it says where raw run output and the page that explains it go.
 
 ### Removed

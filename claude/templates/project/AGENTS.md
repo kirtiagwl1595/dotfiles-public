@@ -10,7 +10,8 @@ Rules for people and for every AI coding tool. State only what is true for this 
 - Run: `uv run python main.py`  ·  Test: `uv run pytest`  ·  Lint: `uv run ruff check .`
 - Evals: `uv run pytest -m eval` <!-- if evals -->
 - Add a package: `uv add <pkg>` (dev: `uv add --dev <pkg>`). Never `pip install`.
-- Turn on the commit checks once for each clone: `uvx pre-commit install`. It needs `uv` and `gitleaks` on the PATH.
+- All checks at the same time, as before each push: `bash scripts/ci-local.sh`. Its list `CHECKS` holds the commands.
+- Turn on the commit and push checks once for each clone: `uvx pre-commit install`. It needs `uv` and `gitleaks` on the PATH.
 
 ## Rules
 - Write a failing test first. Run the tests before each commit.

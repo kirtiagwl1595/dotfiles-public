@@ -149,7 +149,7 @@ newproj() {
   fi
   mkdir -p "$dir" && cd "$dir" || return 1
   local name=${PWD:t}
-  uv init --quiet --app --no-package --python 3.12 && uv add --dev ipykernel ruff pytest \
+  uv init --quiet --app --no-package --python 3.12 && uv add --dev ipykernel ruff pytest pytest-xdist \
     && cat "$DOTFILES/claude/templates/pyproject-pytest.toml" >> pyproject.toml \
     && python3 "$DOTFILES/claude/scaffold.py" python . "${@:2}" \
     && uv run python -m ipykernel install --user --name "$name" --display-name "Python ($name)"

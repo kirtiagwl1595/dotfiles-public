@@ -49,7 +49,7 @@ BUILT_IN = {
 }
 INSTALLERS = r"(?:install\.py|install\.sh|install\.cmd|install\.ps1)"
 FORGE_COMMANDS = {"kind", "pr-create", "whoami", "auth-check"}
-REPO_SETUP_COMMANDS = {"plan", "apply", "team", "protect", "docs", "layout"}
+REPO_SETUP_COMMANDS = {"plan", "apply", "team", "protect", "docs", "layout", "ci"}
 # Accepted decisions are not edited, so they still name the guards that a later one removed
 REMOVED_GUARDS = {"guard_loop", "guard_egm"}
 

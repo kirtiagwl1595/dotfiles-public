@@ -9,7 +9,8 @@ Rules for people and for every AI coding tool. State only what is true for this 
 - Run: `cargo run`  ·  Test: `cargo test`  ·  Lint: `cargo clippy --all-targets -- -D warnings`  ·  Format check: `cargo fmt --check`
 - After each edit: `cargo check`. Compiler errors are the fastest feedback.
 - Add a crate: `cargo add <crate>`. Prefer the standard library first.
-- Turn on the commit checks once for each clone: `uvx pre-commit install`. It needs `uv` and `gitleaks` on the PATH.
+- All checks at the same time, as before each push: `bash scripts/ci-local.sh`. Its list `CHECKS` holds the commands.
+- Turn on the commit and push checks once for each clone: `uvx pre-commit install`. It needs `uv` and `gitleaks` on the PATH.
 
 ## Rules
 - Write a failing test first. Before each commit: `cargo fmt --check`, then clippy, then `cargo test`. The pre-commit hooks run the same 3 checks.

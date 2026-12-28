@@ -21,6 +21,7 @@ Start with the [README](../README.md) for what this repo does and how to install
  ├── merge_settings.py                    the merge: your values stay
  ├── repo_setup.py, forge.sh              helpers of the setup-repo skill
  ├── setup_docs.py, setup_layout.py       the checks behind `repo_setup.py docs` and `layout`
+ ├── setup_ci.py                          the local CI of a project: its files, and the check behind `repo_setup.py ci`
  ├── check_actions.py                     checks that the action versions of a repo exist
  ├── LAYOUT-RULES.md                      the folder rules for every project
  ├── scaffold.py                          copies the project templates, never overwrites a file
@@ -96,7 +97,7 @@ Git ends each command with an error when it may not read an included file. So `i
 
 The `guard_compound` check is not a security boundary. The sandbox and the network allowlist are the real control. A form is covered only if a test in `tests/test_guard_compound.py` covers it.
 
-Change a hook: write the test first, run `uv run --no-project --with pytest --with pytest-xdist pytest -q -n auto --dist worksteal tests`, raise `version` in `claude/.claude-plugin/plugin.json`, add a section to `CHANGELOG.md`, then run `claude plugin update safe-lean@dotfiles-public`. Claude Code copies a plugin once for each version. New hook entries load in the next session. Where `claude plugin list` shows that the plugin is read from your clone, the working tree runs, and a changed hook script runs at the next call.
+Change a hook: write the test first, run `uv run --no-project --with pytest --with pytest-xdist --with pre-commit pytest -q -n auto --dist worksteal tests`, raise `version` in `claude/.claude-plugin/plugin.json`, add a section to `CHANGELOG.md`, then run `claude plugin update safe-lean@dotfiles-public`. Claude Code copies a plugin once for each version. New hook entries load in the next session. Where `claude plugin list` shows that the plugin is read from your clone, the working tree runs, and a changed hook script runs at the next call.
 
 ## 4. Permissions (`settings.base.json`)
 
@@ -180,7 +181,7 @@ Each installed plugin adds its skill descriptions to every session. Leave a plug
 
 ```
 claude plugin list                                        # safe-lean is enabled
-uv run --no-project --with pytest --with pytest-xdist pytest -q -n auto --dist worksteal tests   # all pass
+uv run --no-project --with pytest --with pytest-xdist --with pre-commit pytest -q -n auto --dist worksteal tests   # all pass
 ```
 
 In a new Claude Code session:

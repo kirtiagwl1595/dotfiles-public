@@ -7,11 +7,12 @@ Planned (M1): name each main folder and what lives in it.
 
 ## Commands
 Planned (M1): the exact commands to run, test, lint and format, and to add a package.
-- Turn on the commit checks once for each clone: `uvx pre-commit install`. It needs `uv` and `gitleaks` on the PATH.
+- All checks at the same time, as before each push: `bash scripts/ci-local.sh`. Its list `CHECKS` holds the commands.
+- Turn on the commit and push checks once for each clone: `uvx pre-commit install`. It needs `uv` and `gitleaks` on the PATH.
 
 ## Rules
 - Write a failing test first. Run the tests before each commit.
-- Add the test and lint commands to `.pre-commit-config.yaml` when they exist, so that each commit runs them.
+- Add the test and lint commands to `.pre-commit-config.yaml` and `scripts/ci-local.sh` when they exist, so that each commit and push runs them.
 - Update the matching doc in the same commit as the code. The rules are in `docs/README.md`.
 - Never commit secrets or `.env` files. Do not open a secret file: ask for the variable names.
 - This project handles private data. Use only the synthetic data in `tests/fixtures/`, and never print or send real records. <!-- if private -->

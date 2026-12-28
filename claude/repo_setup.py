@@ -15,6 +15,7 @@ approval prompt.
                                  exit 2 when your login is unknown, as in the sandbox
   repo_setup.py docs   [REPO] [--ref=REF]   check each .md file of the project standard; changes nothing
   repo_setup.py layout [REPO] [--ref=REF]   check the folder rules (LAYOUT-RULES.md); changes nothing
+  repo_setup.py ci     [REPO] [--ref=REF]   check the local CI: script, hook, this clone (D48); changes nothing
   repo_setup.py protect [REPO]   lock .git hooks and config in local settings, outside ~/git; no commit
 
 plan and apply over a folder of repos set up none that ~/.config/claude/not-mine.txt lists.
@@ -30,6 +31,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import setup_ci
 import setup_docs
 import setup_layout
 from merge_settings import merge
@@ -667,7 +669,7 @@ def docs_note(repo, base, branch, stale=False):
 
 
 def check(mode, path, refs):
-    """The `docs` and `layout` commands: they change nothing. Returns the exit code.
+    """The `docs`, `layout` and `ci` commands: they change nothing. Returns the exit code.
 
     `refs`: each --ref argument as typed. The last one names the commit to read.
     """
@@ -697,12 +699,14 @@ def check(mode, path, refs):
         else:
             base = default_tip(repo)
             tips = tips_to_read(repo, base, setup_branch(repo, base))
-        if mode == "docs" and owner:  # only your own file: it is on the disk
+        if mode != "layout" and owner:  # only your own file: it is on the disk
             tips = []
         elif not tips:
             return stop(f"{shown(repo)}: no default branch with files")
         if mode == "layout":
             print_layout(tips, repo, owner)
+        elif mode == "ci":
+            print_ci(tips, repo, owner)
         else:
             print_docs(tips, repo, owner)
     except Refused as e:
@@ -721,6 +725,42 @@ def print_layout(tips, repo, owner):
         print(f"  = {name}: {reason}")
     if not any(fault.hard for fault in faults):
         print("  ✓ no open layout fault")
+
+
+def ci_found(repo, tips):
+    """The faults of the local CI. A fault counts only at every tip, as in layout_found()."""
+
+    def installed(stage):
+        # --git-path also gives the shared hooks folder in a linked worktree, and core.hooksPath
+        path = repo / git(repo, "rev-parse", "--git-path", f"hooks/{stage}")
+        return path.is_file() and "pre-commit" in path.read_text(
+            encoding="utf-8", errors="replace"
+        )
+
+    remote = ok(repo, "remote", "get-url", "origin")
+    results = [setup_ci.check(t.files, t.text, installed, remote) for t in tips]
+    return [f for f in results[-1] if all(f in other for other in results[:-1])]
+
+
+def print_ci(tips, repo, owner):
+    """One line for each fault of the local CI."""
+    if owner:
+        mine = repo / setup_ci.LOCAL_SCRIPT
+        faults = [setup_ci.Fault(setup_ci.LOCAL_SCRIPT, "missing", False)]
+        if mine.is_file():
+            text = mine.read_text(encoding="utf-8", errors="replace")
+            faults = setup_ci.script_faults(setup_ci.LOCAL_SCRIPT, text)
+        print(f"  team repo of {owner}: only your own file is checked")
+    else:
+        faults = ci_found(repo, tips)
+        print(f"  the committed files on {' and '.join(tip.name for tip in tips)}")
+        if not any(setup_ci.has_checks(tip.files) for tip in tips):
+            print("  ✓ no project and no tests here, so there is nothing to run")
+            return
+    for fault in faults:
+        print(f"  {'!' if fault.hard else '~'} {fault.name}: {fault.why}")
+    if not any(fault.hard for fault in faults):
+        print("  ✓ no open fault in the local CI")
 
 
 def print_docs(tips, repo, owner):
@@ -1041,7 +1081,7 @@ if __name__ == "__main__":
         if owner:
             print(owner)
         sys.exit(0 if owner else 1)
-    if mode in ("docs", "layout"):  # the setup-repo skill
+    if mode in ("docs", "layout", "ci"):  # the setup-repo skill
         where = Path(args[1] if len(args) > 1 else ".").resolve()
         sys.exit(check(mode, where, [a for a in sys.argv[1:] if a.startswith("--ref")]))
     if mode == "protect":  # the setup-repo skill, for every repo, team repos too
