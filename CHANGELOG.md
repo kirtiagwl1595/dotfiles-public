@@ -35,6 +35,7 @@ What you do: run `git pull`, then `./install.sh` (Windows: `.\install.cmd`), the
 
 ### Security
 - A Git write in a loop, a block or a subshell is checked in each folder that it can name. Before, `for r in a b; do git -C ../$r merge x; done` could move `main`. When the guard cannot know the folder, it blocks.
+- `env -S "<command>"` is denied: it hides a command from the guards. An escaped parenthesis (`\)`) no longer makes the guard for `main` check the wrong folder.
 - A command that moves or deletes `main` from another branch is blocked, for example `git branch -f main` and `git update-ref`. So is a command that switches the protection off.
 - A `gh` or `glab` filter can no longer print the environment (`--jq env`). These tools run outside the sandbox, where variables such as `GH_TOKEN` are visible.
 

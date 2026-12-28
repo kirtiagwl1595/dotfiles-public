@@ -118,8 +118,8 @@ GIT_BY_NAME = re.compile(
 ENV_WORD = re.compile(r"([A-Za-z_]\w*)\+?=(.*)", re.DOTALL)
 # Of the variables of a command, only these name the repo of a git call
 REPO_ENV = ("GIT_DIR", "GIT_WORK_TREE")
-# A quoted parenthesis reads as a real one after the split into words
-QUOTED_PARENTHESIS = re.compile(r"""(['"])[;&|<>=()\n]*[()][;&|<>=()\n]*\1""")
+# A quoted or escaped parenthesis reads as a real one after the split into words
+TEXT_PARENTHESIS = re.compile(r"""(['"])[;&|<>=()\n]*[()][;&|<>=()\n]*\1|\\[()]""")
 
 
 def variables(cmd, texts, parts):
@@ -333,7 +333,7 @@ def writes_in(parts, folders, verbs, known, keep):
     found, visited = [], set(folders)
     blocks, shells = [], []
     env, inherited = {}, None  # inherited: the env of a `bash -c`, for its subshell
-    # The ) of a `case` pattern or a quoted ) closes no subshell
+    # The ) of a `case` pattern, and a quoted or escaped ), closes no subshell
     keep = keep or any(norm[:1] == ["case"] for _, norm in parts)
     for raw, norm in parts:
         local, chdirs = prefix_env(env, raw)
@@ -342,8 +342,13 @@ def writes_in(parts, folders, verbs, known, keep):
             env, inherited = env if inherited is None else inherited, None
         elif raw == [")"]:
             if shells:
-                outer, env = shells.pop()
-                folders = outer | (folders if keep else set())
+                outer, outer_env = shells.pop()
+                if keep:  # the subshell can go on: a repo that it changed is unknown
+                    folders = outer | folders
+                    changed = (n for n in REPO_ENV if env.get(n) != outer_env.get(n))
+                    env = {**outer_env, **dict.fromkeys(changed)}
+                else:
+                    folders, env = outer, outer_env
         else:
             folders = in_block(raw, folders, blocks)
         head = norm[0] if norm else ""
@@ -382,7 +387,7 @@ def git_writes(cmd, cwd, verbs=WRITES):
     texts = []
     parts = parts_of(cmd, texts=texts, scopes=True)
     known = variables(cmd, texts, parts)
-    keep = bool(QUOTED_PARENTHESIS.search(cmd))
+    keep = bool(TEXT_PARENTHESIS.search(cmd))
     found, visited = writes_in(parts, {cwd}, verbs, known, keep)
     # An unquoted $(...) splits the command around it: `git -C $(pwd) merge` loses `merge`.
     # Read it a second time with a variable in its place

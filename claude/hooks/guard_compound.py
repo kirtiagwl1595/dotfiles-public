@@ -21,6 +21,8 @@ heredocs, `$(...)` and `bash -c` aware) and matches every part on its own.
   same for a `jq` or `awk` stage in a command with `gh`.
 - A protection of main switched off (`-c hook.*`, `git config` of a hook or of
   claude.allowMain, CLAUDECODE unset or emptied): deny. No prompt: the user runs it.
+- `env -S "<command>"`: deny. `env` splits that text with rules of its own, so no guard
+  reads it.
 - A command it cannot parse: deny, because the other guards cannot read it either; Claude
   writes it in a simpler form. From the PowerShell tool: ask, as the parser knows only
   POSIX quoting and valid PowerShell can fail it.
@@ -56,7 +58,7 @@ WRAPPERS = {
     "time": (),
     "setsid": (),
     "sudo": ("-u", "-g"),
-    "env": ("-u", "--unset", "-C", "--chdir", "-P", "-S"),
+    "env": ("-u", "--unset", "-C", "--chdir", "-P", "-S", "-a", "--argv0"),
     "exec": ("-a",),
     "nice": ("-n", "--adjustment"),
     "timeout": ("-s", "--signal", "-k", "--kill-after"),
@@ -368,8 +370,17 @@ def short_options(word, valued):
     return found
 
 
+def splits_text(word):
+    """True for the option of `env` that takes a whole command as text: -S, also in a group
+    or with its value attached, and each short form of --split-string."""
+    name = word.partition("=")[0]
+    long = len(name) > 2 and "--split-string".startswith(name)
+    return long or "-S" in short_options(word, WRAPPERS["env"])
+
+
 def program_at(words):
-    """The index of the program: after VAR=value, shell keywords and wrappers like sudo."""
+    """The index of the program: after VAR=value, shell keywords and wrappers like sudo.
+    `env -S` is the program itself: the text after it names the one that runs."""
     i = 0
     while i < len(words):
         if re.match(r"^\w+=", words[i]):
@@ -378,9 +389,12 @@ def program_at(words):
         name = program(words[i])
         if name not in WRAPPERS and words[i] not in KEYWORDS:
             break
+        start = i
         i += 2 if name == "function" else 1  # its name follows
         valued = WRAPPERS.get(name, ())
         while i < len(words) and words[i].startswith("-"):
+            if name == "env" and splits_text(words[i]):
+                return start
             i += 2 if short_options(words[i], valued)[-1] in valued else 1
         i += WRAPPER_OPERANDS.get(name, 0)
     return i
@@ -829,6 +843,13 @@ def filter_reads_env(c):
     )
 
 
+def split_by_env(c):
+    # program_at() gives env as the program only for this form
+    return any(norm[0] == "env" for _, _, norm in c.texts) and (
+        "`env -S` hides a command from the guards. Write the command itself, without -S."
+    )
+
+
 def carrier_outside(c):
     t = c.off and next((t for _, t, norm in c.texts if hidden(norm)), None)
     return t and f"Outside the sandbox, run the command directly, not through `{t}`."
@@ -911,6 +932,7 @@ CHECKS = (
     ("deny", hook_switched_off),
     ("deny", piped_download),
     ("deny", filter_reads_env),
+    ("deny", split_by_env),
     ("deny", carrier_outside),
     ("deny", chain_outside),
     ("ask", coarse_download),

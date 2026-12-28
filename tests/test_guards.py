@@ -631,6 +631,10 @@ def main_guard(cmd, cwd):
         "cd m1; f()\n{\n  cd ../f1\n}\ngit commit -m x",
         "cd m1\nif true; then :\nelse\n  cd ../f1\nfi\ngit commit -m x",
         'cd f1; echo "("; cd ../m1; echo ")"; git commit -m x',
+        # An escaped parenthesis is text too, and closes no subshell
+        r"cd f1; (cd ../m1; echo \); git commit -m x)",
+        r"cd f1; echo \(; cd ../m1; echo \); git commit -m x",
+        r"cd f1; (cd ../m1; find . \( -name a \) \); git commit -m x)",
         "cd m1; f() { cd ../f1; }; git commit -m x",
         # A redirect right after a subshell
         "cd f1; (cd ../m1 && git commit -m x)>log",
@@ -693,6 +697,9 @@ def test_write_in_a_loop_or_block_on_main_blocked(work, cmd):
         # The shell sets these itself: the value of the hook is another one
         "mkdir -p x && cd $_ && git commit -m x",
         "git -C ../$SHLVL commit -m x",
+        # The parenthesis is text, so the subshell and its GIT_DIR can go on
+        r"(export GIT_DIR=../m1/.git; echo \); git commit -m x)",
+        '(export GIT_DIR=../m1/.git; echo ")"; git commit -m x)',
     ],
 )
 def test_write_in_an_unknown_folder_blocked(work, cmd):

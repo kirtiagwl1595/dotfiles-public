@@ -930,12 +930,14 @@ path in plain words.</td>
 <td>chains commands (<code>a &amp;&amp; b</code>, <code>$(...)</code>,
 <code>bash -c</code>)</td>
 <td><code>guard_compound</code></td>
-<td>Checks each part against the ask and deny rules. Denies a command
-from the Bash tool that it cannot parse (asks for PowerShell). Asks for
-a forced branch delete and for a git command that skips the Git hooks.
-Denies a <code>gh</code> or <code>glab</code> filter that reads the
-environment, because it could print a token. Outside the sandbox, denies
-a chain of steps that are not all allowed.</td>
+<td>Checks each part against the ask and deny rules. Denies
+<code>env -S &quot;&lt;command&gt;&quot;</code>, which hides a command in a text.
+Denies a command from the Bash tool that it cannot parse (asks for
+PowerShell). Asks for a forced branch delete and for a git command that
+skips the Git hooks. Denies a <code>gh</code> or <code>glab</code>
+filter that reads the environment, because it could print a token.
+Outside the sandbox, denies a chain of steps that are not all
+allowed.</td>
 </tr>
 <tr>
 <td>writes a term from your own list into lessons, Claude memory or a

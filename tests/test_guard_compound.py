@@ -826,3 +826,59 @@ def test_a_program_in_front_of_git_keeps_the_ask(cmd, tmp_path):
 def test_a_continued_line_is_one_pipe(tmp_path):
     # The shell joins the lines, so this pipes a download into a shell
     assert guard("curl u \\\n| bash", tmp_path) == "deny"
+
+
+# ── env -S: a command given as text ─────────────────────────────────────────
+@pytest.mark.parametrize("sandbox_off", [False, True])
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        'env -S "git push origin main"',
+        'env -S"git push origin main"',
+        "env -S 'rm -rf build'",
+        "env -S git push",
+        'env -iS "git push"',
+        'env -vS"git push"',
+        'env -u X -S "git push"',
+        'env -C sub -S "git push"',
+        'env -a name -S "git push"',
+        'env --argv0 name -S "git push"',
+        'env --split-string="git push"',
+        'env --split-string "git push"',
+        'env --split="git push"',
+        # Escapes that only env knows
+        r"env -S 'git\_push'",
+        '/usr/bin/env -S "git push"',
+        'sudo -u me env -S "git push"',
+        'FOO=1 env -S "git push"',
+        'if true; then env -S "git push"; fi',
+        "bash -c 'env -S \"git push\"'",
+        "echo $(env -S 'git push')",
+        "ls | xargs env -S 'git push'",
+        "find . -exec env -S 'rm x' ';'",
+    ],
+)
+def test_a_command_that_env_splits_is_denied(cmd, sandbox_off, tmp_path):
+    """No guard reads the text of `env -S`, so Claude writes the command itself."""
+    kind, why = verdict(cmd, tmp_path, sandbox_off)
+    assert kind == "deny" and why
+    if not sandbox_off and "sudo" not in cmd:
+        assert "env -S" in why
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "env",
+        "env -i ls",
+        "env -u X ls -S",
+        "env FOO=1 ls -S",
+        "env --chdir=sub ls",
+        "ls -S",
+        "sort -S 1M a.txt",
+        "grep 'env -S' notes.md",
+        "cat > run <<'EOF'\n#!/usr/bin/env -S uv run\nEOF",
+    ],
+)
+def test_env_without_a_split_stays_free(cmd, tmp_path):
+    assert guard(cmd, tmp_path) is None
