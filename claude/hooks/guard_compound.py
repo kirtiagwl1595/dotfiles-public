@@ -492,11 +492,14 @@ def inner_commands(norm):
                 mark = flag.partition("=")[2] or "{}"
             i += 2 if flag in XARGS_VALUE_OPTS else 1
         words = norm[i:]
+        found = [words]
         if mark:
             # The placeholder holds what comes on stdin: a variable that no guard knows
-            found = re.compile(rf"(?<![\w-]){re.escape(mark)}(?![\w-])")
-            words = [found.sub("$__placeholder", w) for w in words]
-        return [words] if words else []
+            place = re.compile(rf"(?<![\w-]){re.escape(mark)}(?![\w-])")
+            unknown = [place.sub("$__placeholder", w) for w in words]
+            # Also as written: `xargs -I git git push` can still run git
+            found += [unknown] if unknown != words else []
+        return found if words else []
     if norm[0] != "find":
         return []
     found = [["rm"]] if "-delete" in norm else []

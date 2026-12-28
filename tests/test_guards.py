@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
-from hookrun import HOME, HOOKS, bash, decision, env_for, run, run_text
+from hookrun import HOME, HOOKS, bash, decision, env_for, powershell, run, run_text
 
 
 def blocked(hook, payload):
@@ -748,6 +748,45 @@ def test_env_variable_in_a_folder_is_expanded(work, monkeypatch):
     assert "one repo in each command" in main_guard(cmd, work)[1]
 
 
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "(cd ../m1); git commit -m x",
+        "(Set-Location ../m1); git commit -m x",
+        "(cd ../m1; git status); git commit -m x",
+        "if ($true) { (cd ../m1) }; git commit -m x",
+        "($env:GIT_DIR = '../m1/.git'); git commit -m x",
+    ],
+)
+def test_parentheses_of_powershell_do_not_end_a_cd(work, cmd):
+    """There they only group: no subshell, so the folder of the cd stays."""
+    code, _, err = run("guard_main_branch.py", powershell(cmd, work / "f1"))
+    assert code == 2, err
+    # In Bash the same cd ends at the parenthesis
+    assert main_guard("(cd ../m1); git commit -m x", work / "f1")[0] == 0
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    ["(cd ../f2); git commit -m x", "(cd ../m1; git status)", "(git log -1); git push"],
+)
+def test_powershell_groups_on_other_branches_stay_free(work, cmd):
+    code, _, err = run("guard_main_branch.py", powershell(cmd, work / "f1"))
+    assert code == 0, err
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        'cmd /c "(cd ../m1) & git commit -m x"',
+        "pwsh -Command '(cd ../m1); git commit -m x'",
+        "powershell -c '(cd ../m1); git commit -m x'",
+    ],
+)
+def test_parentheses_of_a_windows_shell_in_bash(work, cmd):
+    assert main_guard(cmd, work / "f1")[0] == 2
+
+
 # ── forms of git that name the repo, the program or the ref in another way ──
 def verdict(cmd, cwd):
     """ "block", "ask" or None from guard_main_branch, and its text."""
@@ -792,6 +831,11 @@ def verdict(cmd, cwd):
         "caffeinate -t 60 git -C m1 commit -m x",
         "cd m1 && nohup nice timeout 5 git commit -m x",
         "echo x | xargs git -C m1 commit -m",
+        # The mark has the name of a word that the guard needs
+        "echo git | xargs -I git git -C m1 commit -m x",
+        "echo git | xargs -Igit git -C m1 commit -m x",
+        "echo git | xargs --replace=git git -C m1 commit -m x",
+        "echo commit | xargs -J commit git -C m1 commit -m x",
         # The name of a wrapper at the end of a value
         "cd m1 && D=/tmp/timeout git commit -m x",
         "cd m1 && X=build/function git commit -m x",

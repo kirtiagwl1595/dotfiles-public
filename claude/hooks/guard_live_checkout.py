@@ -75,7 +75,8 @@ def check(data):
         return None
     cwd = data.get("cwd") or os.getcwd()
     try:
-        writes = git_writes(tool_input.get("command", ""), cwd, TREE_WRITES)
+        cmd, tool = tool_input.get("command", ""), data.get("tool_name", "")
+        writes = git_writes(cmd, cwd, TREE_WRITES, tool)
     except ValueError:
         return None  # guard_compound judges a command it cannot split
     for repo, verb, _ in writes:

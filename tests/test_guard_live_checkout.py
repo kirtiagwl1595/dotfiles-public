@@ -146,6 +146,10 @@ def test_a_dry_run_clean_leaves_the_decision_to_the_ask_rule(home, cmd):
 def test_the_powershell_tool_is_guarded_too(home):
     assert decide(home, "git switch main", "clone", make=powershell)[0] == "deny"
     assert decide(home, "git.exe switch main", "clone", make=powershell)[0] == "deny"
+    # There, parentheses are no subshell: the folder of the cd stays
+    moved = "(cd ../clone); git switch main"
+    assert decide(home, moved, "other", make=powershell)[0] == "deny"
+    assert decide(home, moved, "other")[0] != "deny"
 
 
 def test_guard_bash_runs_it(home):

@@ -333,8 +333,11 @@ def writes_in(parts, folders, verbs, known, keep):
     found, visited = [], set(folders)
     blocks, shells = [], []
     env, inherited = {}, None  # inherited: the env of a `bash -c`, for its subshell
-    # The ) of a `case` pattern, and a quoted or escaped ), closes no subshell
-    keep = keep or any(norm[:1] == ["case"] for _, norm in parts)
+    # The ) of a `case` pattern, and a quoted or escaped ), closes no subshell. For cmd and
+    # PowerShell a parenthesis only groups
+    keep = keep or any(
+        norm and (norm[0] == "case" or carried(norm) is not None) for _, norm in parts
+    )
     for raw, norm in parts:
         local, chdirs = prefix_env(env, raw)
         if raw == ["("]:
@@ -374,7 +377,7 @@ def writes_in(parts, folders, verbs, known, keep):
     return found, visited
 
 
-def git_writes(cmd, cwd, verbs=WRITES):
+def git_writes(cmd, cwd, verbs=WRITES, tool="Bash"):
     """(repo, verb, args) for each git subcommand in `verbs`, following cd and git -C.
     repo is None when the guard cannot know it.
 
@@ -387,7 +390,7 @@ def git_writes(cmd, cwd, verbs=WRITES):
     texts = []
     parts = parts_of(cmd, texts=texts, scopes=True)
     known = variables(cmd, texts, parts)
-    keep = bool(TEXT_PARENTHESIS.search(cmd))
+    keep = tool == "PowerShell" or bool(TEXT_PARENTHESIS.search(cmd))
     found, visited = writes_in(parts, {cwd}, verbs, known, keep)
     # An unquoted $(...) splits the command around it: `git -C $(pwd) merge` loses `merge`.
     # Read it a second time with a variable in its place
@@ -629,7 +632,8 @@ UNKNOWN_FOLDER = (
 def check(data):
     cmd = data.get("tool_input", {}).get("command", "")
     try:
-        writes = git_writes(cmd, data.get("cwd") or os.getcwd(), (*WRITES, *REF_WRITES))
+        cwd, tool = data.get("cwd") or os.getcwd(), data.get("tool_name", "")
+        writes = git_writes(cmd, cwd, (*WRITES, *REF_WRITES), tool)
     except ValueError:
         return None  # guard_compound judges a command it cannot split
     branches = {}

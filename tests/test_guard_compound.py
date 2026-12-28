@@ -59,6 +59,8 @@ def test_cd_and_one_ask_step_outside_the_sandbox_asks(tmp_path):
         "echo $(rm x)",
         "echo `rm x`",
         "ls | /bin/rm -f y",
+        "echo rm | xargs -I rm rm -rf build",
+        "echo push | xargs -I push git push origin x",
         "FOO=1 git -c a.b=c push origin main",
     ],
 )
