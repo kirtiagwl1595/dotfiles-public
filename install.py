@@ -9,7 +9,8 @@
   --skip-plugin  do not run `claude plugin ...` (for tests, or before Claude Code is installed)
   --skip-tools   only report the tools; do not install them or change PATH
   --only STEP    run only the named steps: tools, rules, settings, git, plugin, delta, shell,
-                 statusline, templates, macos, packages (repeat the option for more)
+                 statusline, templates, macos, packages, protect-main (repeat the option
+                 for more)
   --profile P    the package profile (minimal, developer, full, work): skips the menu
   --manager M    brew, apt or winget: the default fits your system
   --yes-packages answer yes to each package group (the profile is still your choice)
@@ -21,6 +22,10 @@ installed but not on PATH: it asks, then adds the folder to PATH. A tool that is
 asks, then installs it (winget, brew, apt-get, or the Claude Code installer). It never sets
 your git name, email, signing key or credential helper. Before it changes a file, it saves a
 copy as <file>.bak. To undo, put the .bak files back.
+
+protect-main: it asks, then adds a Git hook that stops Claude Code, not you, from moving main
+(Git 2.54 or later). It writes ~/.config/claude/protect-main.gitconfig, which names this clone,
+and includes it from ~/.gitconfig. To switch it off, remove that [include].
 
 A plugin that this setup no longer ships, and that is still installed: it asks, then uninstalls it.
 
@@ -35,6 +40,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -423,7 +429,11 @@ def ours():
     box = load_json(CLAUDE_SRC / "settings.sandbox.json")
     # Without it, git in the sandbox cannot read the ignore file, and `git add -A` can stage
     # what it lists (for example a worktree)
-    box["sandbox"]["filesystem"]["allowRead"].append(ignore_file())
+    reads = box["sandbox"]["filesystem"]["allowRead"]
+    reads.append(ignore_file())
+    # For the protect-main hook. Git stops at an included file that it may not read, so these
+    # are allowed before the protect-main step can write the include.
+    reads += [path for path in protect_reads() if path not in reads]
     return merge_settings.merge(base, box)
 
 
@@ -1082,6 +1092,188 @@ def setup_packages(report, args):
         report.line("done", f"profile {profile}")
 
 
+# ── protect-main: a Git hook that keeps main in place inside Claude Code ───
+PROTECT_SCRIPT = ROOT / "git" / "protect-main.sh"
+PROTECT_EVENTS = {
+    "protect-main-refs": "reference-transaction",
+    "protect-main-push": "pre-push",
+}
+PROTECT_GIT = (2, 54)  # the first Git that runs a hook from its config
+
+
+def protect_file():
+    """The untracked file that names the hook. Not git/config.shared: each user includes that
+    tracked file already, so a `git pull` would switch the hook on with no question."""
+    return Path.home() / ".config" / "claude" / "protect-main.gitconfig"
+
+
+def protect_reads():
+    """What the sandbox must read for the hook: the include file and the script."""
+    target = protect_file()
+    paths = [home_form(target), home_form(PROTECT_SCRIPT)]
+    # The sandbox checks where a link leads, so a linked ~/.config needs that path too
+    real = Path(os.path.realpath(target))
+    plain = Path(os.path.realpath(Path.home())) / target.relative_to(Path.home())
+    if real != plain:
+        paths.append(home_form(real))
+    return paths
+
+
+def protect_command(event, script):
+    """The sh command of one hook. A function, because Git adds "$@" at the end. Only exit 3
+    of the script refuses: a missing or broken script must not stop every ref update."""
+    wanted = '[ -n "${CLAUDECODE-}" ]'
+    if event == "reference-transaction":
+        wanted += ' && [ "${1-}" = prepared ]'  # spares a shell for the other states
+    warning = "protect-main: cannot read %s, main is not protected\\n"
+    failed = "protect-main: %s failed, main is not protected\\n"
+    return (
+        f"p() {{ {wanted} || return 0; f={shlex.quote(script)}; "
+        f'true 2>/dev/null <"$f" || {{ printf \'{warning}\' "$f" >&2; return 0; }}; '
+        f'sh "$f" {event} "$@"; r=$?; [ $r -eq 0 ] || [ $r -eq 3 ] || '
+        f"printf '{failed}' \"$f\" >&2; [ $r -ne 3 ]; }}; p"
+    )
+
+
+def protect_config(script):
+    """The text of the include file. `script` is a full path with forward slashes, which the
+    sh of Git can read on every system."""
+    text = (
+        "# Written by install.py. To switch the hook off, remove the [include] of this file\n"
+        "# from ~/.gitconfig.\n"
+    )
+    for name, event in PROTECT_EVENTS.items():
+        # Git config quoting on top of the sh quoting
+        value = protect_command(event, script).replace("\\", "\\\\").replace('"', '\\"')
+        text += f'[hook "{name}"]\n\tcommand = "{value}"\n\tevent = {event}\n'
+    return text
+
+
+def git_output(*args):
+    p = subprocess.run(
+        ["git", *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        timeout=30,
+    )
+    return p.returncode, p.stdout.strip()
+
+
+def git_version():
+    found = re.search(r"(\d+)\.(\d+)", git_output("--version")[1])
+    return tuple(map(int, found.groups())) if found else (0, 0)
+
+
+def includes(gitconfig, path):
+    """True if the file `gitconfig` itself has an include of `path`."""
+    _, out = git_output("config", "--file", str(gitconfig), "--get-all", "include.path")
+    want = os.path.normcase(os.path.expanduser(home_form(path)))
+    return any(
+        os.path.normcase(os.path.expanduser(line)) == want for line in out.splitlines()
+    )
+
+
+def missing_reads():
+    """Paths of the hook that ~/.claude/settings.json does not let the sandbox read."""
+    if WINDOWS:
+        return []  # no sandbox
+    live = load_json(Path.home() / ".claude" / "settings.json")
+    have = live.get("sandbox", {}).get("filesystem", {}).get("allowRead", [])
+    return [path for path in protect_reads() if path not in have]
+
+
+def setup_protect_main(report):
+    print("Git hook that keeps main in place (protect-main)")
+    if not shutil.which("git"):
+        report.line("skipped", "no git")
+        return
+    version = git_version()
+    if version < PROTECT_GIT:
+        report.line(
+            "skipped",
+            f"Git {version[0]}.{version[1]} is older than 2.54, which runs no hook from "
+            "its config: main is not protected in Git",
+        )
+        return
+    target, gitconfig = protect_file(), Path.home() / ".gitconfig"
+    shown = home_form(target)
+    try:
+        PROTECT_SCRIPT.read_bytes()
+    except OSError:
+        report.line(
+            "warning",
+            f"the script {home_form(PROTECT_SCRIPT)} is missing or unreadable: "
+            "main is not protected in Git",
+        )
+        return
+    wanted = protect_config(PROTECT_SCRIPT.as_posix())
+    old = target.read_text(encoding="utf-8") if target.exists() else None
+    included = includes(gitconfig, target)
+    unreadable = missing_reads()
+    if old == wanted and included:
+        off = [
+            f"hook.{name}.enabled"
+            for name in PROTECT_EVENTS
+            if git_output(
+                "config",
+                "--global",
+                "--includes",
+                "--type=bool",
+                "--get",
+                f"hook.{name}.enabled",
+            )[1]
+            == "false"
+        ]
+        if unreadable:
+            report.line(
+                "warning",
+                f"the sandbox may not read {', '.join(unreadable)}: git can fail there. "
+                "Run: install.py --only settings",
+            )
+        elif off:
+            report.line(
+                "warning",
+                f"a hook is switched off ({', '.join(off)} = false): "
+                "main is not protected in Git",
+            )
+        else:
+            report.line("ok", "main is protected in Git for Claude Code (protect-main)")
+        return
+    if old is not None and old != wanted:
+        state = f"{shown} is not what this clone writes (a moved clone or an older version)."
+    else:
+        state = "main is not protected in Git: the hook is not installed."
+    if report.check:
+        report.line("would", f"{state} Would ask to install it.")
+        return
+    if unreadable:
+        report.fail(
+            f"the hook is not installed: ~/.claude/settings.json does not let the sandbox "
+            f"read {', '.join(unreadable)}, and git would fail in each sandboxed command. "
+            "Run: install.py --only settings --only protect-main"
+        )
+        return
+    if not ask(
+        state,
+        "Add a Git hook that stops Claude Code (not you) from moving main and master?",
+    ):
+        report.line("kept", "no change to the protect-main hook")
+        return
+    save(report, target, wanted, "names the protect-main hook")
+    # Git stops at an included file that it cannot parse, so parse it before the include
+    if git_output("config", "--file", str(target), "--list")[0]:
+        report.fail(f"git cannot parse {shown}: not included")
+        return
+    if included:
+        return
+    text = gitconfig.read_text(encoding="utf-8") if gitconfig.exists() else ""
+    new = f"[include]\n\tpath = {shown}\n" + ("\n" + text if text else "")
+    save(report, gitconfig, new, f"includes {shown}")
+
+
 STEPS = (
     "tools",
     "rules",
@@ -1094,6 +1286,7 @@ STEPS = (
     "templates",
     "macos",
     "packages",
+    "protect-main",
 )
 
 
@@ -1153,6 +1346,8 @@ def main():
             run(report)
     if wanted("packages"):
         setup_packages(report, args)
+    if wanted("protect-main"):
+        setup_protect_main(report)
     if report.failed:
         print("\nSome steps failed. Read the FAILED lines above.")
         return 1

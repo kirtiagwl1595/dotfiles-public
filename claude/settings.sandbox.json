@@ -30,7 +30,8 @@
         "~/.local/share/uv/python",
         "~/.local/share/uv/tools",
         "~/.local/bin",
-        "~/.cache/pre-commit"
+        "~/.cache/pre-commit",
+        "~/.config/claude/protect-main.gitconfig"
       ],
       "allowWrite": ["~/.cache/uv", "~/.cache/pre-commit"],
       "denyWrite": [

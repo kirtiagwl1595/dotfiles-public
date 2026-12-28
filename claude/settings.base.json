@@ -164,6 +164,7 @@
       "Edit(~/.config/gh/**)",
       "Edit(~/.config/glab-cli/**)",
       "Edit(~/.config/git/credentials)",
+      "Edit(~/.config/claude/protect-main.gitconfig)",
       "Edit(~/.git-credentials)",
       "Edit(~/.netrc)",
       "Edit(~/.npmrc)",

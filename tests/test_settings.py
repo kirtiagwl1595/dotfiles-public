@@ -230,3 +230,14 @@ def test_cargo_token_is_hidden_from_sandboxed_commands():
     assert {"name": "CARGO_REGISTRY_TOKEN", "mode": "deny"} in box["credentials"][
         "envVars"
     ]
+
+
+def test_the_sandbox_may_read_the_include_of_the_protect_main_hook():
+    # Git stops at an included file that it may not read, in each sandboxed command
+    allowed = SANDBOX["sandbox"]["filesystem"]["allowRead"]
+    assert "~/.config/claude/protect-main.gitconfig" in allowed
+    assert not [path for path in allowed if path in ("~", "~/", "~/.config")]
+
+
+def test_claude_may_not_edit_the_file_that_names_the_protect_main_hook():
+    assert "Edit(~/.config/claude/protect-main.gitconfig)" in rules(BASE, "deny")
