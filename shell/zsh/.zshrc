@@ -138,18 +138,20 @@ update_all() {
 }
 
 # New Python project with its own .venv, a Jupyter kernel named after it, and the project files of
-# claude/scaffold.py (AGENTS.md, docs, commit checks). For private data: newproj <dir> --private
+# claude/scaffold.py (AGENTS.md, docs, commit checks). For private data: --private.
+# For a project that calls an LLM: --evals
 newproj() {
-  local dir=${1:-.}
-  if [[ $dir == -* || $# -gt 2 || ( $# -eq 2 && $2 != --private ) ]]; then
-    echo "usage: newproj <dir> [--private]" >&2
+  local dir=${1:-.} opt bad=
+  for opt in "${@:2}"; do [[ $opt == (--private|--evals) ]] || bad=1; done
+  if [[ $dir == -* || -n $bad ]]; then
+    echo "usage: newproj <dir> [--private] [--evals]" >&2
     return 2
   fi
   mkdir -p "$dir" && cd "$dir" || return 1
   local name=${PWD:t}
   uv init --quiet --app --no-package --python 3.12 && uv add --dev ipykernel ruff pytest \
     && cat "$DOTFILES/claude/templates/pyproject-pytest.toml" >> pyproject.toml \
-    && python3 "$DOTFILES/claude/scaffold.py" python . ${2:+"$2"} \
+    && python3 "$DOTFILES/claude/scaffold.py" python . "${@:2}" \
     && uv run python -m ipykernel install --user --name "$name" --display-name "Python ($name)"
 }
 

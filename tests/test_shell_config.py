@@ -190,6 +190,10 @@ def test_the_powershell_profile_loads_with_none_of_the_tools(tmp_path):
         ("app --private", 0, "python . --private"),
         ("--private", 2, None),
         ("app --privat", 2, None),
+        ("app --evals", 0, "python . --evals"),
+        ("app --private --evals", 0, "python . --private --evals"),
+        ("--evals", 2, None),
+        ("app other", 2, None),
     ],
 )
 def test_newproj_adds_the_project_files_and_refuses_bad_arguments(

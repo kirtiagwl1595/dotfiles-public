@@ -60,6 +60,13 @@ def committed(repo, path):
     return p.stdout if p.returncode == 0 else None
 
 
+@pytest.fixture(autouse=True)
+def own_home(tmp_path, monkeypatch):
+    """A bulk run reads the list of repos that are not yours from the home folder."""
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path / "home"))
+
+
 @pytest.fixture
 def repos(tmp_path):
     root = tmp_path / "git"

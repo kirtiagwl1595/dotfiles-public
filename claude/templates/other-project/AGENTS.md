@@ -21,5 +21,8 @@ Open only the doc that the task needs.
 - `ARCHITECTURE.md`: before you add or move a module.
 - `docs/design.md`: for the goal and the milestones.
 - `docs/decisions.md`: before you change a design choice.
+- `docs/backlog.md`: before you plan. Write planned work there, in no other file.
+- `docs/map/`, if it exists: before you change a part. Its README.md says what else changes.
+- The CONTEXT.md in a folder: before you do the run of that folder.
 - `docs/README.md`: before you write a doc.
 - `docs/threat-model.md`: before you change how data is read, stored, logged or sent. <!-- if private -->

@@ -5,5 +5,5 @@
         name: no data files outside tests/fixtures
         entry: Data files stay out of Git. Use synthetic data in tests/fixtures/.
         language: fail
-        files: '(?i)^data/|\.(csv|tsv|jsonl|ndjson|parquet|feather|arrow|avro|xlsx?|xlsm|ods|sqlite3?|db|duckdb|mdb|accdb|pkl|pickle|joblib|npy|npz|h5|hdf5|rds|rdata|sav|dta|dump|bak|zip|gz)$'
-        exclude: '^(tests/fixtures/|evals/cases\.jsonl$|data/raw/\.gitignore$)'
+        files: '(?i)^data/|(^|/)output/|\.(csv|tsv|jsonl|ndjson|parquet|feather|arrow|avro|xlsx?|xlsm|ods|sqlite3?|db|duckdb|mdb|accdb|pkl|pickle|joblib|npy|npz|h5|hdf5|rds|rdata|sav|dta|dump|bak|zip|gz)$'
+        exclude: '^(tests/fixtures/|evals/cases\.jsonl$|data/raw/\.gitignore$|([^/]+/)*output/\.gitignore$)'
