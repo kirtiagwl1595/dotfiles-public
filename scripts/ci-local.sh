@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.." || exit 1
 CHECKS=(
   "git ls-files --eol claude/hooks/py.sh | grep -q \"i/lf.*w/lf\""
   "uvx ruff@0.17.2 check . && uvx ruff@0.17.2 format --check ."
-  "uv run --no-project --with pytest --with pytest-xdist pytest -q -rs -n auto --dist worksteal tests"
+  "uv run --no-project --with pytest --with pytest-xdist pytest -q -rs --durations=15 -n auto --dist worksteal tests"
   "uv run --no-project python install.py --check"
   "bash install.sh --check"
 )

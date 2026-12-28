@@ -23,6 +23,7 @@ To update: `git pull`, then `./install.sh` (Windows: `.\install.cmd`), then rest
 - Only you can switch off the protection of `main` for a repo: run `git config claude.allowMain true` in your own terminal. The guard blocks it for Claude.
 - `repo_setup.py` gives the Python allow rules only to a Python project. A repo that already has them keeps them.
 - `repo_setup.py team` exits 2 when your login is unknown, for example in the sandbox. `SAFE_LEAN_REPOS_ALL=1` now counts only for `plan` and `apply`.
+- For this repo: CI runs once for each commit of a PR, not twice, and splits the Windows tests into parallel jobs.
 - `writing-skills` 1.0.2: it says where raw run output and the page that explains it go.
 
 ### Removed

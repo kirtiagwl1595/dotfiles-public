@@ -227,7 +227,7 @@ Do these checks in Claude Code after the restart.
 
 - Tests: `uv run --no-project --with pytest --with pytest-xdist pytest -q -n auto --dist worksteal tests`. They use a fake home folder; they never touch your real `~/.claude` or `~/.gitconfig`.
 - Lint: `uvx ruff@0.17.2 check . && uvx ruff@0.17.2 format --check .`
-- CI runs both, and `install.py --check`, on Windows, Ubuntu and macOS for each push and PR.
+- CI runs both, and `install.py --check`, on Windows, Ubuntu and macOS for each commit of a PR and for each push to `main`. For a branch with no PR: `gh workflow run test.yml --ref <branch>`.
 
 ## Facts this setup relies on
 
