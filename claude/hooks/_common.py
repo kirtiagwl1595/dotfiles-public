@@ -93,16 +93,21 @@ def log_decision(result, guard, data):
         pass
 
 
+def decide(checks, data):
+    """(the strongest result, the name of its guard) for one payload."""
+    if not isinstance(data, dict):
+        raise TypeError("payload is not an object")
+    found = [(check(data), check.__module__) for check in checks]
+    result = first(r for r, _ in found)
+    return result, next((g for r, g in found if r is result), None)
+
+
 def run_guard(*checks):
     """Run checks on the stdin payload in one process and emit the strongest result."""
     try:
         # Bytes, not text: on Windows the text layer decodes as cp1252
         data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-        if not isinstance(data, dict):
-            raise TypeError("payload is not an object")
-        found = [(check(data), check.__module__) for check in checks]
-        result = first(r for r, _ in found)
-        guard = next((g for r, g in found if r is result), None)
+        result, guard = decide(checks, data)
     except BAD_INPUT:
         result = ("block", "Blocked: the guard could not read the tool input.")
     except Exception:  # noqa: BLE001 - a crash exits 1, and exit 1 lets the tool call through

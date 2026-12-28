@@ -45,7 +45,9 @@ BUILT_IN = {
 }
 INSTALLERS = r"(?:install\.py|install\.sh|install\.cmd|install\.ps1)"
 FORGE_COMMANDS = {"kind", "pr-create", "whoami", "auth-check"}
-REPO_SETUP_COMMANDS = {"plan", "apply", "team", "protect"}
+REPO_SETUP_COMMANDS = {"plan", "apply", "team", "protect", "docs", "layout"}
+# Accepted decisions are not edited, so they still name the guards that a later one removed
+REMOVED_GUARDS = {"guard_loop", "guard_egm"}
 
 
 def text(path):
@@ -137,7 +139,8 @@ def test_every_slash_command_exists(doc):
 
 @pytest.mark.parametrize("doc", DOCS, ids=lambda p: p.name)
 def test_every_guard_exists(doc):
-    for name in set(re.findall(r"\bguard_[a-z_]+", text(doc))):
+    known = REMOVED_GUARDS if doc.name == "decisions.md" else set()
+    for name in set(re.findall(r"\bguard_[a-z_]+", text(doc))) - known:
         assert (ROOT / "claude" / "hooks" / f"{name}.py").exists(), (
             f"{doc.name} names {name}"
         )
