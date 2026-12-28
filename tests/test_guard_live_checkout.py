@@ -158,3 +158,76 @@ def test_a_folder_in_the_environment_counts(tmp_path):
         check=False,
     )
     assert json.loads(p.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize(
+    "cmd, decision",
+    [
+        ("for r in other clone; do git -C $r switch main; done", "deny"),
+        ("for r in other clone; do cd $r && git stash; cd ..; done", "deny"),
+        ("if true; then git -C clone reset --hard; fi", "deny"),
+        ("for r in $(ls); do git -C $r restore .; done", "deny"),
+        ("git -C $r checkout -- src/a.txt", "deny"),
+        ("for r in other; do git -C $r switch -q work; done", None),
+        ("for r in $(ls); do git -C $r status; done", None),
+        # A survey of all repos: these two read, whatever follows them
+        ("for r in *; do git -C $r stash list; done", None),
+        ("for r in *; do git -C $r stash show -p; done", None),
+        ("for r in *; do git -C $r stash; done", "deny"),
+        ("for r in *; do git -C $r stash drop; done", "deny"),
+    ],
+)
+def test_tree_writes_in_a_loop(home, cmd, decision):
+    assert decide(home, cmd, ".")[0] == decision, cmd
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git --git-dir=~/clone/.git --work-tree=~/clone restore .",
+        'git --git-dir="$HOME/clone/.git" reset --soft HEAD~1',
+        "git --work-tree=$HOME/clone checkout -- src/a.txt",
+        "git --work-tree $HOME/clone/src restore a.txt",
+        "GIT_DIR=$HOME/clone/.git git reset --soft HEAD~1",
+        "GIT_WORK_TREE=$HOME/clone git restore src/a.txt",
+        "export GIT_WORK_TREE=$HOME/clone; git stash",
+        "timeout 10 git -C ~/clone switch main",
+        "printf x | xargs -I r git -C r switch main",
+        "cd ~/clone && $GIT switch main",
+        "git -C ~/clone $verb .",
+    ],
+)
+def test_other_names_of_the_live_checkout_denied(home, cmd):
+    assert decide(home, cmd, "other")[0] == "deny", cmd
+
+
+@pytest.mark.parametrize(
+    "cmd, cwd",
+    [
+        ("git --git-dir=.git --work-tree=. restore src/a.txt", "other"),
+        ("GIT_DIR=.git git stash", "other"),
+        ("timeout 10 git switch -c feature/x", "other"),
+        ("git --git-dir=$HOME/clone/.git log -1", "other"),
+        ("for v in status log; do git -C ~/clone $v; done", "other"),
+        ("git $verb", "other"),
+        ("git restore src/a.txt", "clone/.claude/worktrees/wt"),
+    ],
+)
+def test_other_names_of_other_checkouts_stay_free(home, cmd, cwd):
+    assert decide(home, cmd, cwd)[0] is None, cmd
+
+
+def test_a_git_folder_of_the_live_checkout_counts(home):
+    assert decide(home, "git reset --soft HEAD~1", "clone/.git")[0] == "deny"
+
+
+def test_the_unknown_folder_message(home):
+    why = decide(home, "git -C $r switch main", "other")[1]
+    assert "plain words" in why and "live checkout" in why
+
+
+def test_no_list_no_opinion_on_an_unknown_folder(tmp_path):
+    code, out, _ = run(
+        "guard_live_checkout.py", bash("git -C $r switch main", cwd=tmp_path), tmp_path
+    )
+    assert (code, out) == (0, "")

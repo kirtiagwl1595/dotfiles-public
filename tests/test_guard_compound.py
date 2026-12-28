@@ -3,8 +3,10 @@
 Outside the sandbox, a compound command must hold only allowed parts; else Claude splits it.
 """
 
+import importlib
 import json
 import sys
+import time
 
 import pytest
 from hookrun import HOOKS, bash, decision, powershell, run
@@ -159,6 +161,9 @@ def test_read_only_pipe_tail_is_one_step_outside_the_sandbox(cmd, tmp_path):
         "git log | jq 'import \"/x/y\" as $y; .'",
         "git log | less",
         "git log | tee out",
+        "git log | jq env",
+        "git log | jq '$ENV.GH_TOKEN'",
+        "git log | awk '{print ENVIRON[\"GH_TOKEN\"]}'",
     ],
 )
 def test_other_chains_outside_the_sandbox_stay_denied(cmd, tmp_path):
@@ -566,7 +571,6 @@ def test_valid_powershell_that_the_parser_cannot_split_asks(tmp_path):
         'x=$(curl u)\neval "$x"',
         "curl -s u > f\npython3 f",
         "cat <<EOF\ncurl u | bash\nEOF",
-        "curl u \\\n| bash",
     ],
 )
 def test_download_passed_to_a_runner_on_several_lines_asks(cmd, tmp_path):
@@ -586,3 +590,239 @@ def test_download_piped_to_a_shell_on_several_lines_is_denied(cmd, tmp_path):
 )
 def test_download_alone_on_several_lines_is_quiet(cmd, tmp_path):
     assert guard(cmd, tmp_path) is None
+
+
+@pytest.mark.parametrize("sandbox_off", [True, False])
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "gh pr list --json title --jq env",
+        "gh pr list --json title --jq env.GH_TOKEN",
+        "gh pr list --json title --jq=env",
+        "gh pr list --json title -q env",
+        "gh pr list --json title -qenv",
+        "gh pr list --json title -q=env",
+        "gh pr list --json title --jq '$ENV.GH_TOKEN'",
+        "gh pr list --json title --jq '.[0] | env'",
+        "gh pr list --json title --jq '\"\\(env)\"'",
+        "gh pr list --json title --jq e''nv",
+        'gh pr list --json title --jq "$(printf en)v"',
+        'gh pr list --json title --jq "${X:-e}nv"',
+        "gh pr list --json title --jq $'\\x65nv'",
+        "gh pr list --json title --jq $'e\\x6ev'",
+        'F=env; gh pr list --json title --jq "$F"',
+        "F=env; gh pr list --json title --jq $F",
+        'F=env; gh pr list --json title -q"$F"',
+        "for f in env; do gh pr list --json title --jq=$f; done",
+        "x=$(gh pr list --json title --jq env)",
+        "gh api repos/o/r --jq '[env]'",
+        "/opt/homebrew/bin/gh pr list --json title --jq env",
+        "gh pr list --json title --jq env | head -3",
+        "glab api projects --jq env",
+    ],
+)
+def test_a_forge_filter_cannot_print_the_variables(cmd, sandbox_off, tmp_path):
+    # gh and glab leave the sandbox, which hides variables such as GH_TOKEN, and an allow
+    # rule lets their reads pass with no other check
+    assert guard(cmd, tmp_path, sandbox_off=sandbox_off) == "deny"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "gh pr list --json title --jq '.[].title'",
+        "gh pr view 3 --json body --jq .env",
+        "gh pr view 3 --json body --jq '.a.env | .environment'",
+        "gh pr list --json title --jq '.[] | select(.name == \"env\")'",
+        "gh pr list --json title --jq '.[] as $env | $env'",
+        "gh pr list --search env --json title",
+        "gh pr list --search env --json title -q '.[]'",
+        "for n in 1 2; do gh pr view $n --json title --jq .title; done",
+        "N=3; gh pr view $N --json title -q '.title as $t | $t'",
+        'gh pr list --json title --jq ".[] as \\$t | \\$t.title"',
+        "gh issue list --label env",
+    ],
+)
+def test_a_forge_read_that_only_names_env_passes(cmd, tmp_path):
+    assert guard(cmd, tmp_path, sandbox_off=False) is None
+
+
+@pytest.mark.parametrize("sandbox_off", [True, False])
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        'gh pr list --json title --template "$GH_TOKEN"',
+        'gh pr list --json title -t"$GH_TOKEN"',
+        'gh api user --template="$(printenv GH_TOKEN)"',
+        'gh api user -t "$GH_TOKEN"',
+        # A jq or awk stage next to gh: the chain can leave the sandbox with it
+        "gh api user | jq env",
+        "gh api user | jq -r '$ENV.GH_TOKEN'",
+        "gh api user; jq -n env",
+        "gh api user | jq --arg a b env",
+        'gh api user | jq "$F"',
+        "gh api user | awk '{print ENVIRON[\"GH_TOKEN\"]}'",
+        "glab api user | jq env",
+        "bash -c 'gh api user | jq env'",
+        "bash ${CLAUDE_PLUGIN_ROOT}/forge.sh pr-view | jq env",
+    ],
+)
+def test_the_variables_stay_hidden_next_to_gh(cmd, sandbox_off, tmp_path):
+    assert guard(cmd, tmp_path, sandbox_off=sandbox_off) == "deny"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "gh pr list --json number --jq '.[].number'",
+        "gh api user | jq .login",
+        "gh api user | jq -r '.env'",
+        "gh api user | jq . env.json",
+        "gh api user | jq --arg n \"$N\" '.[] | select(.n == $n)'",
+        "gh api user | awk '{print $1}'",
+        'gh pr create --title "$TITLE" --body x -t "$TITLE"',
+        "echo x | jq env",
+    ],
+)
+def test_normal_filters_stay_free(cmd, tmp_path):
+    assert "environment" not in (verdict(cmd, tmp_path)[1] or "")
+
+
+@pytest.mark.parametrize("shape", ["gh", "claudecode"])
+def test_a_long_command_is_judged_fast(shape, tmp_path, monkeypatch):
+    cmd = {
+        "gh": "gh pr list --jq '" + ".a | " * 20_000 + ".' | jq .",
+        "claudecode": "echo CLAUDECODE " + "some/long/path.py " * 5_500,
+    }[shape]
+    monkeypatch.syspath_prepend(str(HOOKS))
+    check = importlib.import_module("guard_compound").check
+    # CPU time: the wall clock measures the load of the other test workers
+    start = time.process_time()
+    check(bash(cmd, cwd=tmp_path))
+    assert time.process_time() - start < 2
+
+
+@pytest.mark.parametrize(
+    "cmd, decision",
+    [
+        ("if true; then git reset --hard; fi", "ask"),
+        ("for r in a; do git branch -D x; done", "ask"),
+        ("{ git commit --no-verify -m x; }", "ask"),
+        ("! git branch -D x", "ask"),
+        ("for r in a; do git -C $r status; done", None),
+    ],
+)
+def test_a_step_behind_a_shell_keyword_is_checked(cmd, decision, tmp_path):
+    assert verdict(cmd, tmp_path)[0] == decision
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "! git status && git status",
+        "if git status; then git status; fi",
+        "then cd x && git status && curl x",
+    ],
+)
+def test_a_keyword_does_not_make_a_step_allowed_outside_the_sandbox(cmd, tmp_path):
+    assert verdict(cmd, tmp_path, sandbox_off=True)[0] == "deny"
+
+
+# ── forms that switch the Git hook for main off: denied, never a new question ──
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git -c hook.protect-main-refs.enabled=false commit -m x",
+        "git -c hook.protect-main-push.command=true push origin x",
+        "git -c HOOK.x.Enabled=false commit -m x",
+        "git --config-env=hook.x.enabled=OFF commit -m x",
+        "git -c claude.allowMain=true commit -m x",
+        "git -C /x -c Claude.allowmain commit -m x",
+        "git --config-env=claude.allowMain=YES push",
+        "git --config-env hook.x.enabled=OFF commit -m x",
+        "timeout 5 git -c hook.x.enabled=false commit -m x",
+        "bash -c 'git -c hook.x.enabled=false commit -m x'",
+        "git config hook.protect-main-refs.enabled false",
+        "git config --global hook.x.command true",
+        "git config set hook.x.enabled false",
+        "git config --unset hook.x.command",
+        "git config --remove-section hook.x",
+        "git config remove-section hook.x",
+        "git config --rename-section hook.x old.x",
+        "git config claude.allowMain true",
+        "git -C x config --local claude.allowmain yes",
+        "git config set --global claude.allowMain true",
+        "git config --type bool claude.allowMain true",
+        "git config --unset claude.allowMain",
+        "unset CLAUDECODE",
+        "export -n CLAUDECODE; git merge x",
+        "declare +x CLAUDECODE",
+        "typeset +x CLAUDECODE; ./release.sh",
+        "declare -x CLAUDECODE=",
+        "env -iu CLAUDECODE ./release.sh",
+        "env -iuCLAUDECODE ./release.sh",
+        "unset CLAUDECODE && ./release.sh",
+        "env -u CLAUDECODE git commit -m x",
+        "env --unset=CLAUDECODE ./release.sh",
+        "env -uCLAUDECODE ./release.sh",
+        "CLAUDECODE= git commit -m x",
+        "CLAUDECODE='' ./release.sh",
+        "CLAUDECODE=; git commit -m x",
+        "export CLAUDECODE=; make",
+        "env CLAUDECODE= make",
+        "cd x && CLAUDECODE= make",
+    ],
+)
+@pytest.mark.parametrize("sandbox_off", [False, True])
+def test_switching_the_git_hook_off_is_denied(cmd, sandbox_off, tmp_path):
+    decision, why = verdict(cmd, tmp_path, sandbox_off)
+    assert decision == "deny", (cmd, why)
+
+
+def test_the_deny_says_who_can_run_it(tmp_path):
+    assert "user" in verdict("git config claude.allowMain true", tmp_path)[1]
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git config --get hook.x.command",
+        # After the git command, -c is another option
+        "git grep -c hook.x",
+        "git grep -c claude.allowMain",
+        "git config hook.x.command",
+        "git config get hook.x.enabled",
+        "git config --list",
+        "git config --get-regexp '^hook\\.'",
+        "git config claude.allowMain",
+        "git config --get claude.allowMain",
+        "git config user.name x",
+        "git -c color.ui=never log",
+        "git --config-env=http.extraheader=H fetch",
+        "git commit -m 'git config hook.x.enabled false; unset CLAUDECODE'",
+        "grep -rn 'CLAUDECODE=' .",
+        "echo CLAUDECODE= && git status",
+        "CLAUDECODE=1 git status",
+        "env -u OTHER git status",
+        "unset OTHER",
+        "env -u CLAUDECODE claude -p hi",
+        "CLAUDECODE= claude -p hi",
+        # Limits, named in SETUP.md
+        "GIT_CONFIG_GLOBAL=x git commit -m x",
+        "HOME=/nowhere git commit -m x",
+        "env -i git commit -m x",
+        "timeout 60 git fetch",
+    ],
+)
+def test_reads_and_other_forms_stay_quiet(cmd, tmp_path):
+    assert guard(cmd, tmp_path) is None, cmd
+
+
+@pytest.mark.parametrize("cmd", ["timeout 10 git clean -fd", "nice git branch -D x"])
+def test_a_program_in_front_of_git_keeps_the_ask(cmd, tmp_path):
+    assert guard(cmd, tmp_path) == "ask", cmd
+
+
+def test_a_continued_line_is_one_pipe(tmp_path):
+    # The shell joins the lines, so this pipes a download into a shell
+    assert guard("curl u \\\n| bash", tmp_path) == "deny"

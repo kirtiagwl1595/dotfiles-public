@@ -122,11 +122,27 @@ def test_every_hook_starts_through_the_launcher(matcher, command):
     assert (HOOKS / words[0]).is_file()  # arguments follow
 
 
+# Events where exit 2 of a hook takes a decision away from the user: a counter there must
+# end in exit 0, also with a missing script or a missing launcher
+EXIT_2_DENIES = {"PermissionRequest"}
+
+
+def test_a_hook_that_only_counts_cannot_deny():
+    for event in EXIT_2_DENIES & set(HOOKS_JSON["hooks"]):
+        for entry in HOOKS_JSON["hooks"][event]:
+            for hook in entry["hooks"]:
+                assert hook["command"].endswith(" || true"), hook["command"]
+                assert f" {ADVISORY} " in hook["command"]
+
+
 def test_shell_tools_and_file_tools_are_guarded():
     by_matcher = {}
-    for matcher, command in COMMANDS:
-        for tool in matcher.split("|"):
-            by_matcher.setdefault(tool, set()).add(command.rsplit(" ", 1)[-1])
+    # Only PreToolUse guards: a hook of another event cannot stop a call in its place
+    for entry in HOOKS_JSON["hooks"]["PreToolUse"]:
+        for tool in entry["matcher"].split("|"):
+            by_matcher.setdefault(tool, set()).update(
+                h["command"].rsplit(" ", 1)[-1] for h in entry["hooks"]
+            )
     for tool in ("Bash", "PowerShell"):
         assert "guard_bash.py" in by_matcher[tool]
     for tool in ("Read", "Edit", "Write", "MultiEdit", "Grep", "Glob", "NotebookEdit"):

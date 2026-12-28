@@ -17,6 +17,10 @@ heredocs, `$(...)` and `bash -c` aware) and matches every part on its own.
   check; the sandbox and network allowlist are the real control.
 - A forced branch delete and a git command that skips the Git hooks: ask, in each spelling
   that git accepts. A settings rule matches text, so it misses some and hits searches.
+- A `gh` or `glab` filter that reads the environment, or that the shell builds: deny. The
+  same for a `jq` or `awk` stage in a command with `gh`.
+- A protection of main switched off (`-c hook.*`, `git config` of a hook or of
+  claude.allowMain, CLAUDECODE unset or emptied): deny. No prompt: the user runs it.
 - A command it cannot parse: deny, because the other guards cannot read it either; Claude
   writes it in a simpler form. From the PowerShell tool: ask, as the parser knows only
   POSIX quoting and valid PowerShell can fail it.
@@ -45,7 +49,30 @@ POWERSHELLS = {"powershell", "pwsh"}
 # A backslash before a path character is a Windows path separator, not a shell escape:
 # `\x` and `/x` are both plain text to bash, so the rewrite never moves a word boundary
 PATH_BACKSLASH = re.compile(r"\\(?=[\w.~-])")
-WRAPPERS = {"sudo", "command", "env", "nohup", "time"}
+# Programs that start the program named after them, with the options that take the next word
+WRAPPERS = {
+    "command": (),
+    "nohup": (),
+    "time": (),
+    "setsid": (),
+    "sudo": ("-u", "-g"),
+    "env": ("-u", "--unset", "-C", "--chdir", "-P", "-S"),
+    "exec": ("-a",),
+    "nice": ("-n", "--adjustment"),
+    "timeout": ("-s", "--signal", "-k", "--kill-after"),
+    "gtimeout": ("-s", "--signal", "-k", "--kill-after"),
+    "stdbuf": ("-i", "-o", "-e"),
+    "ionice": ("-c", "-n", "-p", "-P", "-u"),
+    "caffeinate": ("-t", "-w"),
+}
+# Words between the options of a wrapper and its program: the duration of timeout
+WRAPPER_OPERANDS = {"timeout": 1, "gtimeout": 1}
+# Wrappers that an allow rule reads through outside the sandbox. After any other one, a step
+# of a compound command there counts as not allowed
+PLAIN_WRAPPERS = {"sudo", "command", "env", "nohup", "time"}
+# Shell words that can stand in front of a command: `do git push` runs git push
+KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "coproc"}
+KEYWORDS |= {"function"}
 XARGS_VALUE_OPTS = {"-I", "-J", "-L", "-P", "-R", "-S", "-E", "-n", "-s"}
 FIND_EXEC = {"-exec", "-execdir", "-ok", "-okdir"}
 # git global options whose value is the next word (the `--opt=value` form is one word)
@@ -65,8 +92,18 @@ HEREDOC = re.compile(
 REDIRECT = re.compile(r"[<>]+&?")
 SUBST = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 SED_PRINT = re.compile(r"(\d+|\$)(,(\d+|\$))?p")
-AWK_UNSAFE = re.compile(r"system|getline|ARGV|ARGC|[|>]")
-JQ_UNSAFE = re.compile(r"import|include")
+AWK_UNSAFE = re.compile(r"system|getline|ARGV|ARGC|ENVIRON|[|>]")
+# How a jq filter reads the environment. Not a field, a variable or a string of that name
+JQ_ENV = r"\$ENV\b|(?<![\w.$\"])env\b"
+JQ_UNSAFE = re.compile(rf"import|include|{JQ_ENV}")
+AWK_ENV = r"\bENVIRON\b"
+# jq options that take the words after them, with their number
+JQ_VALUED = {"--arg": 2, "--argjson": 2, "--slurpfile": 2, "--rawfile": 2}
+JQ_VALUED |= {"--argfile": 2, "--indent": 1, "-L": 1}
+# The filter option of gh and glab: `--jq x`, `--jq=x`, `-q x`, `-qx`, or at the end of
+# a group of short flags. `-t` is also a title, so it counts only with --json or `gh api`
+FORGE_FILTER_OPT = re.compile(r"--jq(=|$)|-[A-Za-z]*?q")
+FORGE_TEMPLATE_OPT = re.compile(r"--template(=|$)|-[A-Za-z]*?t")
 
 
 def _any(_words, _operands):
@@ -114,11 +151,33 @@ RUNNER_WORD = re.compile(
 )
 QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
 PROCESS_SUBST = re.compile(r"[<=]\(")
+# What the shell keeps together in a word: a quoted text or a character after a backslash
+KEPT = r"""'[^']*'|"(?:\\.|[^"\\])*"|\\."""
+# A comment or a continued line, or a whole word: a `#` inside a word starts no comment
+COMMENT_OR_WORD = re.compile(
+    rf"""(#[^\n]*|\\\n)|(?:{KEPT}|[^\s;&|()<>'"\\])+""", re.DOTALL
+)
+KEPT_TEXT = re.compile(KEPT, re.DOTALL)
+KEPT_OR_EXPANDED = re.compile(rf"{KEPT}|[$`]", re.DOTALL)
+SHELL_TEXT = "SHELL_TEXT_"  # stands for a `$` or a backtick that the shell expands
+
+
+def plain_lines(cmd):
+    """The command without comments, and with each continued line joined to the next."""
+
+    def joined(kept):
+        return "" if kept[0] == "\\\n" else kept[0]
+
+    return COMMENT_OR_WORD.sub(
+        lambda m: "" if m[1] else KEPT_TEXT.sub(joined, m[0]), cmd
+    )
 
 
 def lexer(cmd):
     """Shell words and separators; a newline is a separator, not white space."""
-    lex = shlex.shlex(cmd, posix=True, punctuation_chars=";&|<>()\n")
+    lex = shlex.shlex(plain_lines(cmd), posix=True, punctuation_chars=";&|<>()\n")
+    # shlex drops the newline with a comment, and sees a comment inside a word
+    lex.commenters = ""
     lex.whitespace = " \t\r"
     lex.whitespace_split = True
     return lex
@@ -267,17 +326,26 @@ def command_words(words):
     return words[:cut]
 
 
-def words_of(cmd):
-    """Split into parts (lists of words). Raises ValueError on an unclosed quote."""
+def words_of(cmd, scopes=False):
+    """Split into parts (lists of words). Raises ValueError on an unclosed quote.
+    `scopes`: also give each parenthesis as a part of its own, ["("] or [")"]."""
     parts, cur = [], []
     for tok in lexer(cmd):
         if tok and set(tok) <= SEPARATORS:
-            parts.append(cur)
+            parts.append(command_words(cur))
             cur = []
+        elif scopes and set(tok) & set("()") and set(tok) <= SEPARATORS | set("<>="):
+            # `<(` and `)>` also open and close a subshell; a redirect goes on after it
+            parts.append(command_words(cur))
+            rest = tok[max(tok.rfind("("), tok.rfind(")")) + 1 :]
+            cur = [rest] if rest else []
         else:
             cur.append(tok)
-    parts.append(cur)
-    return [words for words in map(command_words, parts) if words]
+            continue
+        if scopes:
+            parts += [[c] for c in tok if c in "()"]
+    parts.append(command_words(cur))
+    return [words for words in parts if words]
 
 
 def program(word):
@@ -287,14 +355,55 @@ def program(word):
     return name.removesuffix(".exe")
 
 
+def short_options(word, valued):
+    """`-iuNAME` as ["-i", "-u", "NAME"]: short options share a word, and the value of a
+    `valued` one can be attached. Any other word stays as it is."""
+    if not re.match(r"-[^-]", word):
+        return [word]
+    found = []
+    for at, letter in enumerate(word[1:], 2):
+        found.append("-" + letter)
+        if found[-1] in valued:
+            return found + ([word[at:]] if word[at:] else [])
+    return found
+
+
+def program_at(words):
+    """The index of the program: after VAR=value, shell keywords and wrappers like sudo."""
+    i = 0
+    while i < len(words):
+        if re.match(r"^\w+=", words[i]):
+            i += 1  # its value can end in the name of a wrapper
+            continue
+        name = program(words[i])
+        if name not in WRAPPERS and words[i] not in KEYWORDS:
+            break
+        i += 2 if name == "function" else 1  # its name follows
+        valued = WRAPPERS.get(name, ())
+        while i < len(words) and words[i].startswith("-"):
+            i += 2 if short_options(words[i], valued)[-1] in valued else 1
+        i += WRAPPER_OPERANDS.get(name, 0)
+    return i
+
+
+def env_words(words):
+    """[(wrapper or None, word)] in front of the program, with the short options of each
+    wrapper split."""
+    found, wrapper = [], None
+    for w in words[: program_at(words)]:
+        if program(w) in WRAPPERS and "=" not in w:
+            wrapper = program(w)
+            found.append((wrapper, w))
+        else:
+            split = short_options(w, WRAPPERS[wrapper]) if wrapper else [w]
+            found += [(wrapper, part) for part in split]
+    return found
+
+
 def normalize(words):
-    """Drop VAR=value, wrappers like sudo (and their options), a path, case and .exe on
-    the program, and git global options."""
-    w = list(words)
-    while w and (re.match(r"^\w+=", w[0]) or program(w[0]) in WRAPPERS):
-        w.pop(0)
-        while w and w[0].startswith("-"):
-            del w[: 2 if w[0] in ("-u", "-g") else 1]  # sudo -u user takes a value
+    """Drop VAR=value, shell keywords, wrappers like sudo (and their options), a path, case
+    and .exe on the program, and git global options."""
+    w = list(words[program_at(words) :])
     if w:
         w[0] = program(w[0])
     if w and w[0] == "git":
@@ -356,10 +465,24 @@ def windows_paths(cmd):
 def inner_commands(norm):
     """The commands that xargs and find run, so the rules see them in the sandbox too."""
     if norm[0] == "xargs":
-        i = 1
+        i, mark = 1, None
         while i < len(norm) and norm[i].startswith("-"):
-            i += 2 if norm[i] in XARGS_VALUE_OPTS else 1
-        return [norm[i:]] if norm[i:] else []
+            flag = norm[i]
+            if flag in ("-I", "-J"):
+                mark = "".join(norm[i + 1 : i + 2])
+            elif flag[:2] in ("-I", "-J"):
+                mark = flag[2:]
+            elif flag[:2] == "-i":
+                mark = flag[2:] or "{}"
+            elif flag.startswith("--replace"):
+                mark = flag.partition("=")[2] or "{}"
+            i += 2 if flag in XARGS_VALUE_OPTS else 1
+        words = norm[i:]
+        if mark:
+            # The placeholder holds what comes on stdin: a variable that no guard knows
+            found = re.compile(rf"(?<![\w-]){re.escape(mark)}(?![\w-])")
+            words = [found.sub("$__placeholder", w) for w in words]
+        return [words] if words else []
     if norm[0] != "find":
         return []
     found = [["rm"]] if "-delete" in norm else []
@@ -371,12 +494,21 @@ def inner_commands(norm):
     return [c for c in found if c]
 
 
-def parts_of(cmd, depth=0, texts=None):
+def parts_of(cmd, depth=0, texts=None, scopes=False):
     """Every part to check, as (raw words, normalized words), including hidden commands.
-    `texts` collects each command text, also those hidden in `bash -c` and `$(...)`."""
+    `texts` collects each command text, also those hidden in `bash -c` and `$(...)`.
+    `scopes`: the parts of each subshell stand between ( and ) parts (see words_of)."""
     found = []
     texts = [] if texts is None else texts
     cmd = windows_paths(cmd)
+
+    def inner(text):
+        """The parts of a command that runs in a shell of its own."""
+        parts = parts_of(text, depth + 1, texts, scopes)
+        if not scopes:
+            return parts
+        return [(["("], ["("]), *parts, ([")"], [")"])]
+
     for m in HEREDOC.finditer(cmd):
         # The body is code only when a shell reads it; for cat, git commit etc. it is text
         line = cmd[cmd.rfind("\n", 0, m.start()) + 1 : m.start()]
@@ -385,23 +517,24 @@ def parts_of(cmd, depth=0, texts=None):
         except ValueError:
             continue
         if depth < 3 and heads and reads_stdin(normalize(heads[-1])):
-            found += parts_of(m.group(3), depth + 1, texts)
+            found += inner(m.group(3))
     cmd = HEREDOC.sub("\n", cmd)
     texts.append(cmd)
     for m in SUBST.finditer(cmd):
-        found += parts_of(m.group(1) or m.group(2) or "", depth + 1, texts)
-    for words in words_of(cmd):
-        norm = normalize(words)
+        found += inner(m.group(1) or m.group(2) or "")
+    for words in words_of(cmd, scopes):
+        # A keyword alone on its line stays a part: it opens a block
+        norm = normalize(words) or [w for w in words[:1] if w in KEYWORDS]
         if not norm:
             continue  # only VAR=value: nothing runs
         found.append((words, norm))
         found += [(c, n) for c in inner_commands(norm) if (n := normalize(c))]
         if depth < 3 and norm and norm[0] in SHELLS and "-c" in norm[:-1]:
-            found += parts_of(norm[norm.index("-c") + 1], depth + 1, texts)
-        elif depth < 3 and norm and norm[0] == "eval":
-            found += parts_of(" ".join(norm[1:]), depth + 1, texts)
-        elif depth < 3 and (inner := carried(norm)) is not None:
-            found += parts_of(inner, depth + 1, texts)
+            found += inner(norm[norm.index("-c") + 1])
+        elif depth < 3 and norm and norm[0] == "eval":  # eval runs in this shell
+            found += parts_of(" ".join(norm[1:]), depth + 1, texts, scopes)
+        elif depth < 3 and (text := carried(norm)) is not None:
+            found += inner(text)
     return found
 
 
@@ -433,6 +566,103 @@ def skips_hooks(raw, norm):
     short, long = git_flags(norm[2:], valued)
     return ("n" in short and norm[1] in ("commit", "am")) or has_long(
         long, "--no-verify", 7
+    )
+
+
+# What switches off a protection of main. A short list of literal forms, not a boundary:
+# GIT_CONFIG_*, HOME and `env -i` pass
+CONFIG_VERBS = {
+    *("get", "set", "unset", "list", "edit", "rename-section", "remove-section"),
+}
+CONFIG_VALUED = ("-f", "--file", "--blob", "--type", "--default", "--comment")
+# The PowerShell and cmd forms. Names there have no case
+PS_EMPTIED = re.compile(r"\$\{?env:claudecode\}?\s*=\s*(\$null)?\s*", re.IGNORECASE)
+PS_ITEM = re.compile(r"env:[/\\]*claudecode", re.IGNORECASE)
+PS_REMOVERS = {"remove-item", "ri", "rm", "del", "erase", "rd", "rmdir", "clear-item"}
+PS_REMOVERS |= {"cli", "clear-content"}
+PS_SETTERS = {"set-item", "si"}
+
+
+def main_rule_key(key):
+    """True for a config key that switches the protection of main on or off."""
+    key = key.lower()
+    return key.startswith("hook.") or key.partition("=")[0] == "claude.allowmain"
+
+
+def overrides_hooks(raw, norm):
+    """True for `git -c <key>=` or `git --config-env=<key>=` with a key of main_rule_key()."""
+    if norm[:1] != ["git"]:
+        return False
+    words = raw[program_at(raw) :]
+    # After the git command, -c is another option
+    options = words[: git_options(words)[0]]
+    return any(
+        (w in ("-c", "--config-env") and main_rule_key("".join(options[i + 1 : i + 2])))
+        or (w.startswith("--config-env=") and main_rule_key(w.partition("=")[2]))
+        for i, w in enumerate(options)
+    )
+
+
+def writes_hook_config(norm):
+    """True for `git config` that changes a hook or claude.allowMain."""
+    if norm[:2] != ["git", "config"]:
+        return False
+    flags = {w for w in norm[2:] if w.startswith("-")}
+    words = [
+        w
+        for before, w in zip(norm[1:], norm[2:])
+        if not w.startswith("-") and before not in CONFIG_VALUED
+    ]
+    verb = words.pop(0) if words[:1] and words[0] in CONFIG_VERBS else None
+    name = words[0].lower() if words else ""
+    section = {"--remove-section", "--rename-section"} & flags
+    if section or verb in ("remove-section", "rename-section"):
+        return name.split(".")[0] == "hook"
+    if verb in ("get", "list") or any(f.startswith(("--get", "--list")) for f in flags):
+        return False
+    writes = (
+        verb in ("set", "unset")
+        or len(words) > 1
+        or {"--add", "--replace-all", "--unset", "--unset-all"} & flags
+    )
+    return bool(writes) and main_rule_key(name)
+
+
+def drops_in_windows(words, norm):
+    """The PowerShell and cmd ways to unset or empty CLAUDECODE."""
+    if PS_EMPTIED.fullmatch(" ".join(words[program_at(words) :])):
+        return True
+    head = norm[0] if norm else ""
+    if head == "set":  # cmd: `set NAME=` removes the variable
+        return len(norm) == 2 and norm[1].upper() == "CLAUDECODE="
+    named = any(PS_ITEM.fullmatch(part) for w in norm[1:] for part in w.split(","))
+    emptied = head in PS_SETTERS and norm[-1].lower() in ("", "$null")
+    return named and (head in PS_REMOVERS or emptied)
+
+
+def drops_claudecode(words, norm):
+    """True when CLAUDECODE is unset or emptied: the Git hook acts only when it is set.
+    A new `claude` sets it again."""
+    before = env_words(words)
+    head = norm[0] if norm else ""
+    if head == "claude":
+        return False
+    if drops_in_windows(words, norm):
+        return True
+    if head == "unset":
+        return "CLAUDECODE" in norm
+    if head in ("export", "declare", "typeset"):
+        off = (
+            w for w in norm if re.match(r"-\w*n" if head == "export" else r"\+\w*x", w)
+        )
+        if "CLAUDECODE=" in norm or ("CLAUDECODE" in norm and any(off)):
+            return True
+    if any(w == "CLAUDECODE=" for _, w in before):
+        return True
+    words = [w for wrapper, w in before if wrapper == "env"]
+    return "--unset=CLAUDECODE" in words or any(
+        w in ("-u", "--unset") and words[i + 1 : i + 2] == ["CLAUDECODE"]
+        for i, w in enumerate(words)
     )
 
 
@@ -469,8 +699,60 @@ def has_long(flags, name, least):
     return any(len(f) >= least and name.startswith(f) for f in flags)
 
 
+def mark_expansions(cmd):
+    """The command with SHELL_TEXT for each `$` and backtick that the shell expands: not
+    in single quotes, where jq has its own `$x`, and not after a backslash."""
+
+    def mark(m):
+        if m[0].startswith("'"):
+            return m[0]
+        return re.sub(
+            r"(\\.)|[$`]", lambda x: x[1] or SHELL_TEXT, m[0], flags=re.DOTALL
+        )
+
+    return KEPT_OR_EXPANDED.sub(mark, cmd)
+
+
+def forge_filters(parts, templates=False):
+    """The filters of the gh and glab commands: the text after the option, or the next word.
+    `templates`: also the Go templates, which can print only what the shell puts in them."""
+    for _, norm in parts:
+        if norm[:1] not in (["gh"], ["glab"]):
+            continue
+        formats = templates and (
+            norm[1:2] == ["api"] or any(w.startswith("--json") for w in norm)
+        )
+        for word, after in zip(norm, [*norm[1:], ""]):
+            m = FORGE_FILTER_OPT.match(word) or (
+                formats and FORGE_TEMPLATE_OPT.match(word)
+            )
+            if m:
+                yield word[m.end() :].lstrip("=") or after
+
+
+def jq_filter(norm):
+    """The filter of a jq command: its first word that is no option and no option value."""
+    i = 1
+    while i < len(norm):
+        word = norm[i]
+        if word != "-" and word.startswith("-"):
+            i += 1 + JQ_VALUED.get(word, 0)
+        else:
+            return word
+    return ""
+
+
+def calls_forge(parts):
+    """True when a part runs gh or glab, also through forge.sh."""
+    return any(
+        norm[:1] in (["gh"], ["glab"])
+        or any(os.path.basename(w) == "forge.sh" for w in norm)
+        for _, norm in parts
+    )
+
+
 # What every check sees. texts: (raw text, normalized text, normalized words) per part
-Command = namedtuple("Command", "cmd off parts texts download rules cwd")
+Command = namedtuple("Command", "cmd off parts texts download rules cwd sources")
 
 
 def in_rules(rules, raw, text, loose=False):
@@ -499,9 +781,51 @@ def denied_part(c):
     return seg and f"Denied part: `{seg}`."
 
 
+def hook_switched_off(c):
+    # From the sources: a part that only assigns (`CLAUDECODE=;`) is not in `parts`.
+    # Only with the word in the text: a second split of a long command takes time
+    named = "claudecode" in c.cmd.lower()
+    every = (words for text in c.sources if named for words in words_of(text))
+    found = any(drops_claudecode(w, normalize(w)) for w in every) or any(
+        overrides_hooks(raw, norm) or writes_hook_config(norm) for raw, norm in c.parts
+    )
+    return found and (
+        "This switches off a protection of main: a Git hook, or the rule for main in a "
+        "repo. Leave it as it is. If the user wants it, the user runs the command."
+    )
+
+
 def piped_download(c):
     return (
         c.download and "Do not pipe a download into a shell. Save it and read it first."
+    )
+
+
+def filter_reads_env(c):
+    """`gh ... --jq env`. gh and glab leave the sandbox, which hides variables such as
+    GH_TOKEN, and an allow rule lets their reads pass with no other check. A jq or awk
+    stage in the same command can leave with them. Text that the shell builds is unknown
+    (`--jq "$F"`), so it counts too."""
+    if not calls_forge(c.parts):
+        return None
+    jq = [jq_filter(n) for _, n in c.parts if n[:1] == ["jq"]]
+    awk = [" ".join(n[1:]) for _, n in c.parts if n[:1] in (["awk"], ["gawk"])]
+    found = any(re.search(JQ_ENV, f) for f in [*forge_filters(c.parts), *jq]) or any(
+        re.search(AWK_ENV, f) for f in awk
+    )
+    # Only with a `$` or a backtick in the text: a second split of a long command takes time
+    expands = "$" in c.cmd or "`" in c.cmd
+    if not found and expands and (jq or list(forge_filters(c.parts, templates=True))):
+        try:
+            marked = parts_of(mark_expansions(c.cmd))
+            built = [*forge_filters(marked, templates=True)]
+            built += [jq_filter(n) for _, n in marked if n[:1] == ["jq"]]
+        except ValueError:
+            built = [SHELL_TEXT]
+        found = any(SHELL_TEXT in f for f in built)
+    return found and (
+        "This filter can print the environment variables, which can hold a token. Write "
+        "it in single quotes, with no `env` and no shell variable or `$(...)`."
     )
 
 
@@ -513,13 +837,25 @@ def carrier_outside(c):
 def chain_outside(c):
     if not c.off:
         return None
-    steps = [x for x in c.texts if x[2][:1] != ["cd"]]
+    # A step behind a keyword is never allowed and never a plain cd: the keyword says
+    # that the command is more than one step
+    keyed = {
+        raw
+        for raw, _, _ in c.texts
+        if (head := raw.split(" ", 1)[0]) in KEYWORDS
+        or program(head) in WRAPPERS.keys() - PLAIN_WRAPPERS
+    }
+    steps = [x for x in c.texts if x[2][:1] != ["cd"] or x[0] in keyed]
     for stage in pipe_filters(c.cmd):
         # One stage removes one step: an equal part elsewhere still counts
         match = next((x for x in steps if x[0] == " ".join(stage)), None)
         if match:
             steps.remove(match)
-    unallowed = (t for raw, t, _ in steps if not in_rules(c.rules["allow"], raw, t))
+    unallowed = (
+        t
+        for raw, t, _ in steps
+        if raw in keyed or not in_rules(c.rules["allow"], raw, t)
+    )
     t = len(steps) > 1 and next(unallowed, None)
     return t and f"Outside the sandbox, run one specific command. Split out `{t}`."
 
@@ -572,7 +908,9 @@ def asked_part(c):
 # decides. Every deny comes before every ask, so an ask never takes the place of a deny.
 CHECKS = (
     ("deny", denied_part),
+    ("deny", hook_switched_off),
     ("deny", piped_download),
+    ("deny", filter_reads_env),
     ("deny", carrier_outside),
     ("deny", chain_outside),
     ("ask", coarse_download),
@@ -596,7 +934,7 @@ def decide(tool_input, rules, cwd=".", tool="Bash"):
         return "deny", why, "unparsable"
     texts = [(" ".join(raw), " ".join(norm), norm) for raw, norm in parts]
     off = bool(tool_input.get("dangerouslyDisableSandbox"))
-    c = Command(cmd, off, parts, texts, download, rules, cwd)
+    c = Command(cmd, off, parts, texts, download, rules, cwd, sources)
     return next(
         ((kind, why, test.__name__) for kind, test in CHECKS if (why := test(c))), None
     )

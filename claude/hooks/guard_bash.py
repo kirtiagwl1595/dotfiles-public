@@ -20,12 +20,15 @@ except Exception:  # noqa: BLE001 - SyntaxError too, not only ImportError
     print("Blocked: the Bash guards could not load. Report it.", file=sys.stderr)
     sys.exit(2)
 
+# log_prompts.py runs the same checks
+CHECKS = (
+    guard_secrets.check,
+    guard_private_terms.check,
+    guard_pip.check,
+    guard_main_branch.check,
+    guard_live_checkout.check,
+    guard_compound.check,
+)
+
 if __name__ == "__main__":
-    run_guard(
-        guard_secrets.check,
-        guard_private_terms.check,
-        guard_pip.check,
-        guard_main_branch.check,
-        guard_live_checkout.check,
-        guard_compound.check,
-    )
+    run_guard(*CHECKS)

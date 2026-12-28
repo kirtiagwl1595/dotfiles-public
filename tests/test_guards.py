@@ -1,8 +1,12 @@
 """The guards ported from the source setup: each behavior they had before the cross-platform port."""
 
+import importlib
 import json
+import shutil
 import subprocess
 import sys
+import time
+from pathlib import Path
 
 import pytest
 from hookrun import HOME, HOOKS, bash, decision, env_for, run, run_text
@@ -557,3 +561,543 @@ def test_guard_bash_blocks_when_a_guard_cannot_load(tmp_path, sibling):
     )
     assert p.returncode == 2
     assert "Blocked" in p.stderr
+
+
+# ── writes in loops, blocks and subshells ───────────────────────────────────
+@pytest.fixture(scope="module")
+def work_template(tmp_path_factory):
+    """A folder that is no repo, with two repos on main and two on a feature branch."""
+    root = tmp_path_factory.mktemp("work-template")
+    for name, branch in [
+        ("m1", "main"),
+        ("group/m2", "main"),
+        ("f1", "feature/x"),
+        ("f2", "feature/x"),
+    ]:
+        repo = root / name
+        repo.mkdir(parents=True)
+        git(repo, "init", "-q", "--template=", "-b", branch)
+        git(
+            repo,
+            *("-c", "user.name=t", "-c", "user.email=t@t"),
+            # A module fixture runs before the per-test setup that turns signing off
+            *("-c", "commit.gpgsign=false"),
+            *("commit", "-q", "--allow-empty", "-m", "init"),
+        )
+    return root
+
+
+@pytest.fixture
+def work(tmp_path, work_template):
+    """A copy for one test: a copy is faster than `git init` in each repo."""
+    return Path(shutil.copytree(work_template, tmp_path / "work"))
+
+
+def main_guard(cmd, cwd):
+    code, _, err = run("guard_main_branch.py", bash(cmd, cwd=str(cwd)))
+    return code, err
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        # The command that got past the guard: merge after && in a loop, with -C $r
+        (
+            'for r in m1 f1 group/m2; do echo "== $r"; git -C $r status -sb; '
+            '[ -z "$(git -C $r status --porcelain)" ] && '
+            '[ "$(git -C $r branch --show-current)" = main ] && '
+            "git -C $r merge --ff-only -q chore/x && git -C $r log --oneline -1; done"
+        ),
+        "for r in f1 m1; do git -C $r commit -m x; done",
+        'for r in f1 m1; do git -C "$r" commit -m x; done',
+        'for r in f1 m1\ndo\n  git -C "${r}" merge x\ndone',
+        "for r in m1; do cd $r && git commit -m x; done",
+        "for r in f1 m1; do cd $r; git commit -m x; cd ..; done",
+        "for d in group; do for r in m2; do git -C $d/$r commit -m x; done; done",
+        "cd group && for r in m2; do git -C $r rebase x; done",
+        "for r in m1; do (cd $r && git commit -m x); done",
+        'for r in m1; do bash -c "git -C $r commit -m x"; done',
+        # A keyword or a group in front of the command
+        "for r in x; do git -C m1 commit -m x; done",
+        "if true; then git -C m1 merge x; fi",
+        "if false; then :; else git -C m1 merge x; fi",
+        "while git -C m1 merge x; do :; done",
+        "! git -C m1 cherry-pick abc",
+        "{ git -C m1 revert HEAD; }",
+        "f() { git -C m1 am x.patch; }; f",
+        # A subshell, a group or a block does not move the folder for good
+        "cd m1 && (cd ../f1 && git status) && git commit -m x",
+        "cd m1; x=$(cd ../f1 && pwd); git commit -m x",
+        "cd m1; bash -c 'cd ../f1'; git commit -m x",
+        "cd m1; if false; then cd ../f1; fi; git commit -m x",
+        # A keyword alone on its line still opens a block
+        "cd m1; f()\n{\n  cd ../f1\n}\ngit commit -m x",
+        "cd m1\nif true; then :\nelse\n  cd ../f1\nfi\ngit commit -m x",
+        'cd f1; echo "("; cd ../m1; echo ")"; git commit -m x',
+        "cd m1; f() { cd ../f1; }; git commit -m x",
+        # A redirect right after a subshell
+        "cd f1; (cd ../m1 && git commit -m x)>log",
+        "cd f1; (cd ../m1 && git commit -m x)>&2",
+        "cd f1; (cd ../m1 && git commit -m x)>>log 2>&1; ls",
+        "cd m1; (cd ../f1 && ls)>log; git commit -m x",
+        "cat <(git -C m1 merge x)",
+        # A comment ends at its line, and starts only at the start of a word
+        "cd m1 # go there\ngit commit -m x",
+        "git status # don't look\ngit -C m1 merge x",
+        "echo a#b && git -C m1 push",
+        "echo '#' && git -C m1 push",
+        "echo \\ # && git -C m1 push\ngit -C m1 merge x",
+        "for r in m1; do\n  cd $r  # enter\n  git commit -m x\ndone",
+        # A line that goes on
+        "git \\\n  -C m1 \\\n  merge x",
+        "cd m1 && \\\n  git \\\n  commit -m x",
+        "git status \\\n# don't\ngit -C m1 merge x\nls # it's",
+        # A substitution runs in the folder of the command that holds it
+        'cd m1 && echo "$(git merge x)"',
+        'cd m1 && echo "$(echo $(git merge x))"',
+        "cd m1 && echo `git merge x`",
+        "function f { git -C m1 commit -m x; }; f",
+        "cd m1; function f { cd ../f1; }; git commit -m x",
+        "function f\n{\n  git -C m1 commit -m x\n}\nf",
+    ],
+)
+def test_write_in_a_loop_or_block_on_main_blocked(work, cmd):
+    code, err = main_guard(cmd, work)
+    assert code == 2, err
+    assert "on 'main'" in err
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git -C $r commit -m x",
+        "git -C $NO_SUCH_VAR merge x",
+        'git -C "$(pwd)" merge x',
+        "git -C $(pwd) merge x",
+        "git -C `pwd` merge x",
+        "git -C ${r:-f1} commit -m x",
+        "git -C ~+ commit -m x",
+        "r=f1; git -C $r commit -m x",
+        "for r in $(ls); do git -C $r merge x; done",
+        "for r in *; do git -C $r merge x; done",
+        "for r in {m1,f1}; do git -C $r merge x; done",
+        "for r; do git -C $r merge x; done",
+        "for r (f1 f2); do git -C $r merge x; done",
+        "for r in f1; do r=m1; git -C $r commit -m x; done",
+        "for r in f1; do read r; git -C $r commit -m x; done",
+        'for r in f1; do eval "$x"; git -C $r commit -m x; done',
+        "ls | while read r; do git -C $r commit -m x; done",
+        "cd $r && git commit -m x",
+        "cd - && git commit -m x",
+        "popd && git commit -m x",
+        "printf 'm1\\n' | xargs -I{} git -C {} merge x",
+        "for r in $NO_SUCH_VAR; do git -C $r push; done",
+        "for r in $PWD; do git -C $r commit -m x; done",
+        # The shell sets these itself: the value of the hook is another one
+        "mkdir -p x && cd $_ && git commit -m x",
+        "git -C ../$SHLVL commit -m x",
+    ],
+)
+def test_write_in_an_unknown_folder_blocked(work, cmd):
+    code, err = main_guard(cmd, work / "f1")
+    assert code == 2, err
+    assert "one repo in each command" in err
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "for r in f1 f2; do git -C $r commit -m x; done",
+        'for r in f1 f2; do git -C "$r" merge x && git -C "$r" push; done',
+        "for r in f1 f2; do cd $r; git commit -m x; cd ..; done",
+        (
+            "for r in m1 f1; do git -C $r status -sb; git -C $r log -1; "
+            "git -C $r diff; git -C $r fetch; done"
+        ),
+        "for r in $(ls); do git -C $r status; done",
+        "for r in *; do cd $r && git log -1; done",
+        "for r in $(ls); do git -C $r merge --abort; done",
+        "git -C $r push origin chore/x",
+        "(cd f1 && git commit -m x)",
+        "cd m1 && (cd ../f1 && git commit -m x)",
+        "cd f1; if true; then cd ../f2; fi; git commit -m x",
+        "cd $PWD/f1 && git commit -m x",
+        'git -C f1 commit -m "$(date)"',
+        'cd $r; cd "$(pwd)"; git status',
+        "cd f1 # not m1; it's on main\ngit commit -m x",
+        "# git -C m1 merge x\ngit -C f1 merge x",
+        "(cd f1 && git commit -m x)>log",
+        'cd f1 && echo "$(git merge x)"' + " && cd ../f2",
+    ],
+)
+def test_reads_and_writes_on_other_branches_allowed(work, cmd):
+    code, err = main_guard(cmd, work)
+    assert code == 0, err
+
+
+def test_env_variable_in_a_folder_is_expanded(work, monkeypatch):
+    monkeypatch.setenv("WORK_ROOT", str(work))
+    assert main_guard("git -C $WORK_ROOT/f1 commit -m x", work)[0] == 0
+    assert "on 'main'" in main_guard("git -C ${WORK_ROOT}/m1 commit -m x", work)[1]
+    # The command changes the variable, so the value of the hook is not the one that runs
+    cmd = "WORK_ROOT=elsewhere; git -C $WORK_ROOT/f1 commit -m x"
+    assert "one repo in each command" in main_guard(cmd, work)[1]
+
+
+# ── forms of git that name the repo, the program or the ref in another way ──
+def verdict(cmd, cwd):
+    """ "block", "ask" or None from guard_main_branch, and its text."""
+    code, out, err = run("guard_main_branch.py", bash(cmd, cwd=str(cwd)))
+    if code == 2:
+        return "block", err
+    assert code == 0, err
+    if not out:
+        return None, ""
+    spec = json.loads(out)["hookSpecificOutput"]
+    return spec["permissionDecision"], spec["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        # The repo named in another way
+        "git --git-dir m1/.git commit -m x",
+        "git --git-dir=m1/.git commit -m x",
+        "git --git-dir=m1/.git --work-tree=f1 commit -m x",
+        "git -C m1 --git-dir=.git commit -m x",
+        "git --git-dir=$PWD/m1/.git commit -m x",
+        "GIT_DIR=m1/.git git commit -m x",
+        "export GIT_DIR=m1/.git; git commit -m x",
+        "export GIT_DIR=../m1/.git && cd f2 && git merge x",
+        "env GIT_DIR=m1/.git git commit -m x",
+        "GIT_DIR=m1/.git bash -c 'git commit -m x'",
+        "env -C m1 git commit -m x",
+        "for r in m1; do git --git-dir=$r/.git commit -m x; done",
+        # A program in front of git
+        "exec git -C m1 commit -m x",
+        "nice git -C m1 commit -m x",
+        "nice -n 5 git -C m1 commit -m x",
+        "timeout 10 git -C m1 commit -m x",
+        "timeout -s KILL 10 git -C m1 commit -m x",
+        "gtimeout --signal=KILL 10s git -C m1 commit -m x",
+        "stdbuf -oL git -C m1 commit -m x",
+        "stdbuf -o L git -C m1 commit -m x",
+        "ionice -c 3 git -C m1 commit -m x",
+        "setsid git -C m1 commit -m x",
+        "caffeinate -i git -C m1 commit -m x",
+        "caffeinate -t 60 git -C m1 commit -m x",
+        "cd m1 && nohup nice timeout 5 git commit -m x",
+        "echo x | xargs git -C m1 commit -m",
+        # The name of a wrapper at the end of a value
+        "cd m1 && D=/tmp/timeout git commit -m x",
+        "cd m1 && X=build/function git commit -m x",
+        # Options of env in one word
+        "env -Cm1 git commit -m x",
+        "env -iC m1 git commit -m x",
+        "env -iCm1 git commit -m x",
+        "cd m1 && env -iu X git commit -m x",
+        # A write that names git or its verb by a variable
+        "cd m1 && git $verb",
+        "git -C m1 $verb -m x",
+        "for v in status commit; do git -C m1 $v; done",
+        "cd m1 && $GIT commit -m x",
+        'cd m1 && "$(which git)" commit -m x',
+        "cd m1 && $(command -v git) commit -m x",
+        '"$GIT" -C m1 commit -m x',
+        "X=1 ${GIT} -C m1 merge x",
+    ],
+)
+def test_other_forms_of_a_write_on_main_blocked(work, cmd):
+    decision, why = verdict(cmd, work / "f1" if cmd.startswith("cd ..") else work)
+    assert decision == "block", cmd
+    assert "on 'main'" in why, why
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git --git-dir=$NOPE commit -m x",
+        "GIT_DIR=$(pwd)/.git git commit -m x",
+        "export GIT_DIR; git commit -m x",
+        "GIT_DIR=x; export GIT_DIR; git commit -m x",
+        "printf 'm1\\n' | xargs -I r git -C r commit -m x",
+        "printf 'm1\\n' | xargs -Ir git -C r commit -m x",
+        "printf 'm1\\n' | xargs -J % git -C % commit -m x",
+        "printf 'm1\\n' | xargs -I r git --git-dir=r/.git commit -m x",
+    ],
+)
+def test_other_forms_with_an_unknown_folder_blocked(work, cmd):
+    decision, why = verdict(cmd, work / "f1")
+    assert decision == "block", cmd
+    assert "one repo in each command" in why, why
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git update-ref refs/heads/main HEAD",
+        "git update-ref -m why refs/heads/main abc123",
+        "git update-ref -d refs/heads/main",
+        "git update-ref --no-deref refs/heads/main abc",
+        "git branch -f main HEAD~1",
+        "git branch --force main feature/x",
+        "git branch -qf main feature/x",
+        "git branch -D main",
+        "git branch -d main",
+        "git branch -d -f main",
+        "git branch --delete --force main",
+        "git branch -D feature/y main",
+        "git branch -M main",
+        "git branch -M feature/x main",
+        "git branch -m main old-main",
+        "git branch -C feature/x main",
+        "git branch --copy --force feature/x main",
+        "git checkout -B main HEAD",
+        "git switch -C main feature/x",
+        "git switch --force-create=main feature/x",
+        "git checkout -qB main feature/x",
+        "git checkout -fBmain feature/x",
+        "git switch -qC main feature/x",
+        "git switch -qfCmain feature/x",
+        "git fetch origin x:main",
+        "git fetch origin +x:main",
+        "git fetch . feature/x:main",
+        "git fetch origin feature/x:refs/heads/main",
+        "git pull origin feature/x:main",
+    ],
+)
+def test_a_move_of_main_from_a_feature_branch_blocked(work, cmd):
+    repo = work / "f1"
+    git(repo, "branch", "main")
+    decision, why = verdict(cmd, repo)
+    assert decision == "block", cmd
+    assert "PR" in why and "claude.allowMain" in why, why
+    git(repo, "config", "claude.allowMain", "true")
+    assert verdict(cmd, repo)[0] is None, cmd
+
+
+# A push that can change main already asks (a settings rule): no block and no new question
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git push origin HEAD:main",
+        "git push origin feature/x:main",
+        "git push origin +feature/x:refs/heads/main",
+        "git push origin main",
+        "git push origin :main",
+        "git push origin --delete main",
+        "git push --all",
+        "git push --mirror",
+        "git push origin :",
+        "timeout 10 git push origin x:main",
+        "git -C . push origin x:main",
+    ],
+)
+def test_a_push_to_main_from_a_feature_branch_asks(work, cmd):
+    repo = work / "f1"
+    git(repo, "branch", "main")
+    code, out, err = run("guard_bash.py", bash(cmd, cwd=str(repo)))
+    assert code == 0, err
+    out = json.loads(out)["hookSpecificOutput"]
+    assert out["permissionDecision"] == "ask", cmd
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git commit -m 'use --git-dir, update-ref and branch -f main'",
+        "git commit -m 'GIT_DIR=x git push origin HEAD:main'",
+        "git --git-dir=.git commit -m x",
+        "git --git-dir .git --work-tree . commit -m x",
+        "git --work-tree=../m1 commit -m x",  # the branch is the one of this repo
+        "git push -u origin HEAD",
+        "git push -u origin feature/x",
+        "git push origin feature/x:review/main",
+        "git push origin --delete feature/old",
+        "git push --tags",
+        "git push origin refs/tags/main",
+        "git push --all --dry-run",
+        "git branch -d old",
+        "git branch -D feature/old",
+        "git branch -f other main",
+        "git branch feature/y main",
+        "git branch -m old new",
+        "git branch -M new-name",
+        "git branch --show-current",
+        "git branch -a --contains main",
+        "git branch --merged main",
+        "git branch -u origin/main main",
+        "git branch -f main origin/main",
+        "git update-ref refs/heads/main origin/main",
+        "git update-ref refs/remotes/origin/main abc",
+        "git update-ref refs/heads/feature/y HEAD",
+        "git checkout -B main origin/main",
+        "git switch -C feature/y main",
+        "git switch -c feature/y main",
+        "git switch -qC feature/y main",
+        "git checkout -qbB main",
+        "git checkout -qB main origin/main",
+        "git checkout main -- file",
+        "git fetch origin",
+        "git fetch origin main",
+        "git fetch origin main:main",
+        "git fetch origin +main:main",
+        "git fetch origin main:refs/remotes/origin/main",
+        "git fetch git@example.com:x/y.git main",
+        "git pull origin main",
+        "git rebase main",
+        "timeout 60 git fetch",
+        "nice -n 5 git status",
+        "git log $range",
+        "git $verb",
+        "echo $GIT commit",
+        "$DOCKER commit x",
+        "xargs -I r git -C r status < list",
+        "xargs -I r git -C r branch -d x < list",
+        "for r in $(ls); do git -C $r fetch; done",
+        "export GIT_DIR=../m1/.git; unset GIT_DIR; git commit -m x",
+        "(export GIT_DIR=../m1/.git); git commit -m x",
+        "GIT_DIR=../m1/.git true; git commit -m x",
+    ],
+)
+def test_daily_commands_on_a_feature_branch_stay_allowed(work, cmd):
+    repo = work / "f1"
+    git(repo, "branch", "main")
+    assert verdict(cmd, repo) == (None, ""), cmd
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git branch -M main",  # the first push of a new repo
+        "git update-ref refs/heads/main HEAD",
+        "git branch -f main HEAD",
+    ],
+)
+def test_a_repo_with_no_main_can_get_one(work, cmd):
+    assert verdict(cmd, work / "f1")[0] is None, cmd
+
+
+# 100 kB each. Not a 100 kB quoted text: the split of the words takes 0.9 s for it, with or
+# without these rules (shlex reads it character by character)
+LONG = {
+    "arguments": "git -C f1 add " + "some/long/path/file.py " * 4300,
+    "heredoc": "cat > n <<'EOF'\n"
+    + "git update-ref refs/heads/main x\n" * 3000
+    + "EOF",
+}
+
+
+@pytest.mark.parametrize("shape", LONG)
+def test_a_long_command_is_checked_fast(work, shape, monkeypatch):
+    monkeypatch.syspath_prepend(str(HOOKS))
+    check = importlib.import_module("guard_main_branch").check
+    # CPU time: the wall clock measures the load of the other test workers
+    start_at = time.process_time()
+    assert check(bash(LONG[shape], cwd=str(work))) is None
+    assert time.process_time() - start_at < 0.5
+
+
+# ── a rename or a forced copy onto main: Git removes the source before it asks its hook ──
+@pytest.mark.parametrize("branch", ["feature/x", "main", "other"])
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git branch -M feature/y main",
+        "git branch -m feature/y main",
+        "git branch -m -f feature/y main",
+        "git branch --move --force feature/y main",
+        "git branch -C feature/y main",
+        "git branch -c -f feature/y main",
+        "git branch --copy --force feature/y main",
+        "git branch -m main old",
+        "git branch -M main feature/z",
+    ],
+)
+def test_a_rename_or_copy_onto_main_is_blocked_from_any_branch(work, branch, cmd):
+    repo = work / "f1"
+    for name in ("main", "feature/y", "other"):
+        git(repo, "branch", name)
+    git(repo, "symbolic-ref", "HEAD", f"refs/heads/{branch}")
+    assert verdict(cmd, repo)[0] == "block", cmd
+
+
+def test_a_rename_between_feature_branches_stays_allowed(work):
+    repo = work / "f1"
+    git(repo, "branch", "main")
+    for cmd in (
+        "git branch -m feature/x new",
+        "git branch -M new",
+        "git branch -C a b",
+    ):
+        assert verdict(cmd, repo)[0] is None, cmd
+
+
+@pytest.mark.parametrize(
+    "branch, remote, commit, decision",
+    [
+        ("main", True, True, None),  # no change
+        ("master", False, True, "block"),  # the Git hook refuses it too
+        ("master", True, False, None),  # no commit: no branch to lose
+        ("feature/x", True, True, None),  # creates main
+        ("master", True, True, "block"),
+    ],
+)
+def test_git_branch_M_main_in_a_new_repo(tmp_path, branch, remote, commit, decision):
+    git(tmp_path, "init", "-q", "-b", branch)
+    if commit:
+        git(
+            tmp_path,
+            *("-c", "user.name=t", "-c", "user.email=t@t"),
+            *("commit", "-q", "--allow-empty", "-m", "init"),
+        )
+    if remote:
+        git(tmp_path, "remote", "add", "origin", "https://example.invalid/o/r.git")
+    assert verdict("git branch -M main", tmp_path)[0] == decision
+
+
+def test_a_git_file_names_the_branch_of_its_worktree(work):
+    # In a linked worktree .git is a file
+    git(work / "f1", "branch", "main")
+    git(work / "f1", "worktree", "add", "-q", str(work / "wt"), "main")
+    git(work / "f1", "worktree", "add", "-q", "-b", "feature/w", str(work / "wf"))
+    (work / "other").write_text("no git folder", encoding="utf-8")
+    for cmd, expected in (
+        ("git --git-dir={0}/wt/.git --work-tree={0}/wt commit -m x", "block"),
+        ("GIT_DIR={0}/wt/.git git commit -m x", "block"),
+        ("git --git-dir={0}/wf/.git commit -m x", None),
+        ("git --git-dir={0}/other commit -m x", "block"),  # unknown
+    ):
+        assert verdict(cmd.format(work), work / "f1")[0] == expected, cmd
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git worktree add -B main ../w feature/x",
+        "git worktree add -f -B main ../w",
+    ],
+)
+def test_a_worktree_that_resets_main_blocked(work, cmd):
+    repo = work / "f1"
+    git(repo, "branch", "main")
+    assert verdict(cmd, repo)[0] == "block", cmd
+
+
+def test_no_message_says_that_claude_can_allow_main(work):
+    repo = work / "f1"
+    git(repo, "branch", "main")
+    for cmd, cwd in (("git commit -m x", work / "m1"), ("git branch -D main", repo)):
+        why = verdict(cmd, cwd)[1]
+        assert "Only the user" in why and "claude.allowMain" in why, why
+
+
+# The guards that read git words, with the 2 second limit of a long command
+@pytest.mark.parametrize("name", ["guard_compound", "guard_live_checkout"])
+@pytest.mark.parametrize("shape", LONG)
+def test_a_long_command_passes_the_git_guards_in_time(work, shape, name, monkeypatch):
+    monkeypatch.syspath_prepend(str(HOOKS))
+    check = importlib.import_module(name).check
+    start_at = time.process_time()
+    check(bash(LONG[shape], cwd=str(work)))
+    assert time.process_time() - start_at < 2

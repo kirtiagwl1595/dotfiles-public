@@ -358,3 +358,98 @@ def test_a_windows_cwd_with_backslashes_still_finds_a_live_checkout(tmp_path):
     cwd = str(repo).replace("/", "\\") if os.name == "nt" else str(repo)
     payload = powershell("GIT.EXE switch main", cwd=cwd)
     assert decision("guard_live_checkout.py", payload, home=tmp_path) == "deny"
+
+
+# ── writes and moves of main in Windows forms ───────────────────────────────
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git branch -D main",
+        "GIT.EXE update-ref refs/heads/main HEAD~0 ; echo",
+        "cmd /c git branch -f main HEAD",
+        "powershell -c 'git switch -C main'",
+    ],
+)
+def test_windows_moves_of_main_blocked(repo, cmd):
+    git(repo, "switch", "-q", "-c", "feature/x")
+    assert decision("guard_main_branch.py", powershell(cmd, cwd=repo)) == "block"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "Set-Location {repo}; git commit -m x",
+        "sl -Path {repo}; git commit -m x",
+        "Push-Location {repo}; git.exe commit -m x",
+        "cd /d {repo} && git commit -m x",
+        "foreach ($r in 'a') {{ git -C $r commit -m x }}",
+        "$r = 'x'; git -C $r commit -m x",
+        "$path = 'x'; git -C $path commit -m x",
+        "git -C $env:NO_SUCH_VAR commit -m x",
+    ],
+)
+def test_windows_folder_forms_blocked(repo, tmp_path_factory, cmd):
+    other = tmp_path_factory.mktemp("elsewhere")
+    cmd = cmd.format(repo=repo.as_posix())
+    assert decision("guard_main_branch.py", powershell(cmd, cwd=other)) == "block"
+
+
+@pytest.mark.parametrize(
+    "cmd", ["git -C $env:TEST_ROOT/f commit -m x", "git -C ${env:TEST_ROOT}/f push"]
+)
+def test_a_powershell_env_variable_names_the_folder(tmp_path, monkeypatch, cmd):
+    folder = tmp_path / "f"
+    folder.mkdir()
+    git(folder, "init", "-q", "-b", "feature/x")
+    monkeypatch.setenv("TEST_ROOT", str(tmp_path))
+    assert quiet("guard_main_branch.py", powershell(cmd, cwd=tmp_path))
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "$env:CLAUDECODE=''; git commit -m x",
+        '$env:CLAUDECODE = ""',
+        "$Env:ClaudeCode=$null",
+        "${env:CLAUDECODE} = $null",
+        "Remove-Item Env:CLAUDECODE",
+        r"Remove-Item -Path Env:\CLAUDECODE -Force",
+        "ri env:claudecode",
+        "rm Env:CLAUDECODE; git merge x",
+        "Clear-Item Env:CLAUDECODE",
+        "Set-Item Env:CLAUDECODE ''",
+        "& { $env:CLAUDECODE='' ; ./release.ps1 }",
+        'cmd /c "set CLAUDECODE=&& git commit -m x"',
+        "git.exe config claude.allowMain true",
+        "git -c claude.allowMain=true commit -m x",
+    ],
+)
+def test_windows_forms_that_switch_the_protection_off_are_denied(cmd, tmp_path):
+    assert compound(cmd, tmp_path, make=powershell) == "deny"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "$env:CLAUDECODE",
+        "echo $env:CLAUDECODE",
+        "$env:CLAUDECODE='1'",
+        "Get-Item Env:CLAUDECODE",
+        "Remove-Item Env:OTHER_CLAUDECODE_X; git status",
+    ],
+)
+def test_windows_reads_of_claudecode_stay_allowed(cmd, tmp_path):
+    assert compound(cmd, tmp_path, make=powershell) != "deny"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "gh.exe pr list --json title --jq env",
+        "gh pr list --json title --jq $env:GH_TOKEN",
+        "gh api user | jq.exe env",
+        'powershell -c "gh api user --jq env"',
+    ],
+)
+def test_windows_forge_filters_cannot_read_the_variables(cmd, tmp_path):
+    assert compound(cmd, tmp_path, make=powershell) == "deny"
