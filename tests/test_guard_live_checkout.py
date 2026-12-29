@@ -5,6 +5,7 @@ clone the hook runs from. With none of them, the hook does nothing.
 """
 
 import json
+import shutil
 import subprocess
 import sys
 
@@ -16,19 +17,40 @@ def git(repo, *args):
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
 
 
-@pytest.fixture
-def home(tmp_path):
-    """A home with a live checkout (listed in the config), a worktree of it, and another repo."""
-    live, other = tmp_path / "clone", tmp_path / "other"
+@pytest.fixture(scope="module")
+def first_home(tmp_path_factory):
+    top = tmp_path_factory.mktemp("first-home")
+    live, other = top / "clone", top / "other"
     for repo in (live, other):
         (repo / "src").mkdir(parents=True)
         (repo / "src" / "a.txt").write_text("a\n", encoding="utf-8")
         git(repo, "init", "-q", "-b", "work")
         git(repo, "config", "user.name", "t")
         git(repo, "config", "user.email", "t@example.com")
+        # A module fixture runs before the per-test setup that turns these off
+        git(repo, "config", "commit.gpgsign", "false")
+        git(repo, "config", "maintenance.auto", "false")
         git(repo, "add", "-A")
         git(repo, "commit", "-qm", "init")
     git(live, "worktree", "add", "-q", "-b", "wt", ".claude/worktrees/wt")
+    return top
+
+
+@pytest.fixture
+def home(tmp_path, first_home):
+    """A home with a live checkout (listed in the config), a worktree of it, and another repo.
+    A copy: faster than 13 calls of git for each test."""
+    shutil.copytree(first_home, tmp_path, dirs_exist_ok=True)
+    live = tmp_path / "clone"
+    # The 2 files that join a worktree to its repo hold full paths
+    for link in (live / ".git/worktrees/wt/gitdir", live / ".claude/worktrees/wt/.git"):
+        text = link.read_text(encoding="utf-8")
+        old = first_home.resolve().as_posix()
+        assert old in text, text
+        # "r+", not "w": Git hides this .git file on Windows, and Windows then refuses "w"
+        with open(link, "r+", encoding="utf-8", newline="\n") as f:
+            f.write(text.replace(old, tmp_path.resolve().as_posix()))
+            f.truncate()
     config = tmp_path / ".config" / "claude"
     config.mkdir(parents=True)
     (config / "live-checkout.txt").write_text(
@@ -124,6 +146,10 @@ def test_a_dry_run_clean_leaves_the_decision_to_the_ask_rule(home, cmd):
 def test_the_powershell_tool_is_guarded_too(home):
     assert decide(home, "git switch main", "clone", make=powershell)[0] == "deny"
     assert decide(home, "git.exe switch main", "clone", make=powershell)[0] == "deny"
+    # There, parentheses are no subshell: the folder of the cd stays
+    moved = "(cd ../clone); git switch main"
+    assert decide(home, moved, "other", make=powershell)[0] == "deny"
+    assert decide(home, moved, "other")[0] != "deny"
 
 
 def test_guard_bash_runs_it(home):
@@ -158,3 +184,101 @@ def test_a_folder_in_the_environment_counts(tmp_path):
         check=False,
     )
     assert json.loads(p.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize(
+    "cmd, decision",
+    [
+        ("for r in other clone; do git -C $r switch main; done", "deny"),
+        ("for r in other clone; do cd $r && git stash; cd ..; done", "deny"),
+        ("if true; then git -C clone reset --hard; fi", "deny"),
+        ("for r in $(ls); do git -C $r restore .; done", "deny"),
+        ("git -C $r checkout -- src/a.txt", "deny"),
+        ("for r in other; do git -C $r switch -q work; done", None),
+        ("for r in $(ls); do git -C $r status; done", None),
+        # A survey of all repos: these two read, whatever follows them
+        ("for r in *; do git -C $r stash list; done", None),
+        ("for r in *; do git -C $r stash show -p; done", None),
+        ("for r in *; do git -C $r stash; done", "deny"),
+        ("for r in *; do git -C $r stash drop; done", "deny"),
+    ],
+)
+def test_tree_writes_in_a_loop(home, cmd, decision):
+    assert decide(home, cmd, ".")[0] == decision, cmd
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "git --git-dir=~/clone/.git --work-tree=~/clone restore .",
+        'git --git-dir="$HOME/clone/.git" reset --soft HEAD~1',
+        "git --work-tree=$HOME/clone checkout -- src/a.txt",
+        "git --work-tree $HOME/clone/src restore a.txt",
+        "GIT_DIR=$HOME/clone/.git git reset --soft HEAD~1",
+        "GIT_WORK_TREE=$HOME/clone git restore src/a.txt",
+        "export GIT_WORK_TREE=$HOME/clone; git stash",
+        "timeout 10 git -C ~/clone switch main",
+        "printf x | xargs -I r git -C r switch main",
+        "cd ~/clone && $GIT switch main",
+        "git -C ~/clone $verb .",
+    ],
+)
+def test_other_names_of_the_live_checkout_denied(home, cmd):
+    assert decide(home, cmd, "other")[0] == "deny", cmd
+
+
+@pytest.mark.parametrize(
+    "cmd, cwd",
+    [
+        ("git --git-dir=.git --work-tree=. restore src/a.txt", "other"),
+        ("GIT_DIR=.git git stash", "other"),
+        ("timeout 10 git switch -c feature/x", "other"),
+        ("git --git-dir=$HOME/clone/.git log -1", "other"),
+        ("for v in status log; do git -C ~/clone $v; done", "other"),
+        ("git $verb", "other"),
+        ("git restore src/a.txt", "clone/.claude/worktrees/wt"),
+    ],
+)
+def test_other_names_of_other_checkouts_stay_free(home, cmd, cwd):
+    assert decide(home, cmd, cwd)[0] is None, cmd
+
+
+def test_a_git_folder_of_the_live_checkout_counts(home):
+    assert decide(home, "git reset --soft HEAD~1", "clone/.git")[0] == "deny"
+
+
+def test_the_unknown_folder_message(home):
+    why = decide(home, "git -C $r switch main", "other")[1]
+    assert "plain words" in why and "live checkout" in why
+
+
+@pytest.mark.parametrize(
+    "place, denied", [("main checkout", True), ("worktree", False), ("copy", False)]
+)
+def test_only_the_main_checkout_of_the_hook_counts_without_a_list(
+    tmp_path, place, denied
+):
+    """From a copy of the hooks: the checkout of this test run can be a worktree or not."""
+    clone = tmp_path / "of-the-hook"
+    shutil.copytree(
+        HOOKS, clone / "claude" / "hooks", ignore=shutil.ignore_patterns("__pycache__")
+    )
+    if place == "main checkout":
+        (clone / ".git").mkdir()
+    elif place == "worktree":
+        (clone / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    p = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            str(clone / "claude" / "hooks" / "guard_live_checkout.py"),
+        ],
+        input=json.dumps(bash("git -C $r switch main", cwd=tmp_path)),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        env=env_for(tmp_path),
+    )
+    assert p.returncode == 0, p.stderr
+    assert ('"deny"' in p.stdout) is denied, p.stdout

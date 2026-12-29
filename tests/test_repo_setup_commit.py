@@ -112,7 +112,14 @@ def test_long_output_is_cut_and_says_so(tmp_path):
     [
         ({}, "no CLAUDE.md"),
         ({"CLAUDE.md": "# c\n"}, "no AGENTS.md"),
-        ({"CLAUDE.md": "@AGENTS.md\n", "AGENTS.md": "# a\n"}, None),
+        (
+            {
+                "CLAUDE.md": "@AGENTS.md\n",
+                "AGENTS.md": "# a\n- `docs/backlog.md`: planned work\n",
+                "docs/backlog.md": "# Backlog\n",
+            },
+            None,
+        ),
     ],
     ids=["neither", "claude-only", "both"],
 )

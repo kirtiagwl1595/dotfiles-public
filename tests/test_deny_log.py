@@ -16,7 +16,7 @@ from hookrun import HOOKS, env_for
 from test_launcher import bash_exe
 
 LINE = re.compile(
-    r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\t(guard_[a-z_]+)\t(guard_[a-z_]+)\t(block|deny|ask)\t([A-Za-z0-9-]{1,64}|-)"
+    r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\t([a-z_]+)\t(guard_[a-z_]+)\t(block|deny|ask|prompt)\t([A-Za-z0-9-]{1,64}|-)"
     r"\t([a-z_]{1,40}|-)"
 )
 SENTINEL = "zq9sentinel"
@@ -309,13 +309,17 @@ def test_report_counts_asks_per_check(tmp_path):
         "  guard_compound asked_part: 3",
         "  guard_compound other_part: 2",
         "  guard_main_branch -: 1",
+        "prompts that a guard caused (30 days): 0",
     ]
 
 
 @pytest.mark.parametrize(("args", "days"), [((), 30), (("--days", "7"), 7)])
 def test_report_with_no_asks_says_zero(tmp_path, args, days):
     p = report(tmp_path / "missing.tsv", *args)
-    assert p.stdout.splitlines()[-1] == f"asks ({days} days): 0"
+    assert p.stdout.splitlines()[-2:] == [
+        f"asks ({days} days): 0",
+        f"prompts that a guard caused ({days} days): 0",
+    ]
 
 
 # ── weekly report at session start ──────────────────────────────────────────
@@ -417,3 +421,56 @@ def test_parallel_hooks_write_whole_lines(tmp_path):
     lines = log_lines(tmp_path)
     assert len(lines) == 600
     assert not [x for x in lines if not LINE.fullmatch(x)]
+
+
+# ── prompts: the dialogs that a guard caused ────────────────────────────────
+def test_a_prompt_line_names_a_hook_that_is_no_guard(tmp_path):
+    script = tmp_path / "count_me.py"
+    script.write_text(
+        "import _deny_log\n"
+        "_deny_log.write('prompt', 'guard_compound', {'session_id': 's-1'}, 'asked_part')\n",
+        encoding="utf-8",
+    )
+    p = guard(script, {}, tmp_path, PYTHONPATH=str(HOOKS))
+    assert p.returncode == 0, p.stderr
+    (line,) = log_lines(tmp_path)
+    assert LINE.fullmatch(line).groups() == (
+        "count_me",
+        "guard_compound",
+        "prompt",
+        "s-1",
+        "asked_part",
+    )
+
+
+def test_the_report_counts_prompts_apart_from_asks_and_denies(tmp_path):
+    log = tmp_path / "deny-log.tsv"
+    row = "2026-12-20T10:00:0{}Z\t{}\tguard_compound\t{}\ts-1\tasked_part\n"
+    log.write_text(
+        row.format(0, "guard_bash", "ask")
+        + row.format(1, "guard_bash", "ask")
+        + row.format(2, "log_prompts", "prompt"),
+        encoding="utf-8",
+    )
+    p = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            str(HOOKS / "_deny_log.py"),
+            "report",
+            "--log",
+            str(log),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=hook_env(tmp_path, DENY_LOG_NOW="2026-12-21T00:00:00Z"),
+        check=False,
+    )
+    assert p.returncode == 0, p.stderr
+    out = p.stdout.splitlines()
+    assert "all guards (30 days): 0 denies, 0 repeat tries" in out
+    asks = out.index("asks (30 days): 2")
+    prompts = out.index("prompts that a guard caused (30 days): 1")
+    assert out[asks + 1] == "  guard_compound asked_part: 2"
+    assert out[prompts + 1] == "  guard_compound asked_part: 1"

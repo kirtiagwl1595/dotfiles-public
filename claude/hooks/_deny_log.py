@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The guard deny log and its report: which guard stops calls, and which check causes prompts.
 
-`_common.run_guard` calls write() for each block, deny or ask. A line is
+`_common.run_guard` calls write() for each block, deny or ask. `log_prompts.py` calls it for
+each permission dialog that a guard ask caused (kind `prompt`). A line is
 `date<TAB>hook<TAB>guard<TAB>kind<TAB>session<TAB>check`: never a path, a command or the
 reason text, because those can name a secret. check is the short name of the check that
 fired, or `-`. A line with no 6th field reads as `-`.
@@ -11,7 +12,9 @@ CLAUDE_PLUGIN_DATA, or in an eval run (EVAL_RUN), nothing is written.
 A repeat try is a deny from the same session and guard within 10 minutes of the one
 before it: a sign that Claude looked for a way around the guard.
 An ask is not a deny. The report counts asks apart, per guard and check, to show which
-check causes permission prompts.
+check causes permission prompts. An ask is what a guard returned; a prompt is a dialog that
+opened. A run that nobody watches (`claude -p`) has asks and no prompts. A dialog that Claude
+Code opens by itself, for example for a command outside the sandbox, is in neither count.
 
 `weekly` is the SessionStart hook: it shows the 7-day report to the user at most once in
 7 days. The time of the last one is in deny-report-last, next to the log.
@@ -37,9 +40,9 @@ WEEK_DAYS = 7
 HEADLINE_GUARD = "guard_secrets"  # the report headline counts this guard
 _SESSION = re.compile(r"[A-Za-z0-9-]{1,64}")
 _GUARD = re.compile(r"guard_[a-z_]{1,40}")
-_CHECK = re.compile(r"[a-z_]{1,40}")
+_NAME = re.compile(r"[a-z_]{1,40}")
 _LINE = re.compile(
-    r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\t(guard_[a-z_]+)\t(guard_[a-z_]+)\t(block|deny|ask)\t(\S+)"
+    r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\t([a-z_]+)\t(guard_[a-z_]+)\t(block|deny|ask|prompt)\t(\S+)"
     r"(?:\t([a-z_]{1,40}|-))?"
 )
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
@@ -60,11 +63,11 @@ def write(kind, guard, data, check=None):
     line = "\t".join(
         [
             time.strftime(_STAMP, time.gmtime()),
-            _field(hook, _GUARD),
+            _field(hook, _NAME),
             _field(guard, _GUARD),
             kind,
             _field(session, _SESSION),
-            _field(check, _CHECK),
+            _field(check, _NAME),
         ]
     )
     path = Path(os.environ["CLAUDE_PLUGIN_DATA"]) / NAME
@@ -106,9 +109,11 @@ def default_log():
 
 
 def summary(lines, now, days):
-    """(per-guard denies, per-guard repeats, asks per (guard, check), bad lines) in the window."""
+    """(per-guard denies, per-guard repeats, asks and prompts per (guard, check), bad lines)
+    in the window."""
     start = now - days * 86400
-    last, denies, repeats, asks, bad = {}, {}, {}, {}, 0
+    last, denies, repeats, asks, prompts, bad = {}, {}, {}, {}, {}, 0
+    apart = {"ask": asks, "prompt": prompts}
     for raw in lines:
         m = _LINE.fullmatch(raw)
         if not m:
@@ -118,16 +123,16 @@ def summary(lines, now, days):
         t = calendar.timegm(time.strptime(stamp, _STAMP))
         if t < start:
             continue
-        if kind == "ask":
-            key = (guard, check or "-")
-            asks[key] = asks.get(key, 0) + 1
+        if kind in apart:
+            key, counts = (guard, check or "-"), apart[kind]
+            counts[key] = counts.get(key, 0) + 1
             continue
         denies[guard] = denies.get(guard, 0) + 1
         key = (session, guard)
         if session != "-" and key in last and t - last[key] <= REPEAT_S:
             repeats[guard] = repeats.get(guard, 0) + 1
         last[key] = t
-    return denies, repeats, asks, bad
+    return denies, repeats, asks, prompts, bad
 
 
 def report(log, days, now):
@@ -138,7 +143,7 @@ def report(log, days, now):
         if log.is_file()
         else []
     )
-    denies, repeats, asks, bad = summary(lines, now, days)
+    denies, repeats, asks, prompts, bad = summary(lines, now, days)
     out = [
         (
             f"secret guard denies ({days} days): {denies.get(HEADLINE_GUARD, 0)}, "
@@ -153,11 +158,12 @@ def report(log, days, now):
     if bad:
         out.append(f"  {bad} unreadable line{'s' if bad > 1 else ''} skipped")
     # Last, so that the indented lines above cannot be read as ask entries
-    out.append(f"asks ({days} days): {sum(asks.values())}")
-    out += [
-        f"  {g} {c}: {n}"
-        for (g, c), n in sorted(asks.items(), key=lambda x: (-x[1], x[0]))
-    ]
+    for title, counts in (("asks", asks), ("prompts that a guard caused", prompts)):
+        out.append(f"{title} ({days} days): {sum(counts.values())}")
+        out += [
+            f"  {g} {c}: {n}"
+            for (g, c), n in sorted(counts.items(), key=lambda x: (-x[1], x[0]))
+        ]
     return "\n".join(out)
 
 

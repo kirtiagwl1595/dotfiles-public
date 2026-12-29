@@ -1,4 +1,0 @@
-#!/usr/bin/env python3
-"""Removed with the loop system. A session that was open at the update still calls this file,
-and a missing hook file blocks it, so this one allows everything. Delete it 7 days after the
-release."""

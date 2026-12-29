@@ -1,23 +1,36 @@
 name: test
-# Public repo: Actions minutes are free, so every push and PR runs on all three OSes.
+# Public repo: Actions minutes are free, so each commit of a PR runs on all three OSes.
+# A branch with no PR: gh workflow run test.yml --ref <branch>
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
+# A new push to a PR stops the older run of that PR. Every other run has its own group:
+# in a shared group, a third run on main would cancel the one that waits
+concurrency:
+  group: test-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
-        python: ["3.12"]
+        # One line for each job, and no other key: GitHub merges an `include` line into a row
+        # that fits, and a part of the tests would then run nowhere
         include:
-          - os: ubuntu-latest
-            python: "3.9"  # install.py and the guards promise 3.9+
+          - {os: windows-latest, python: "3.12", shard: 1/3}
+          - {os: windows-latest, python: "3.12", shard: 2/3}
+          - {os: windows-latest, python: "3.12", shard: 3/3}
+          - {os: ubuntu-latest, python: "3.12"}
+          - {os: ubuntu-latest, python: "3.9"}
+          - {os: macos-latest, python: "3.12"}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    env:
+      TEST_SHARD: ${{ matrix.shard }}  # empty: every test
     defaults:
       run:
         shell: bash  # Git Bash on Windows: the same shell Claude Code runs hooks in
@@ -30,7 +43,7 @@ jobs:
       - name: Line ends stay LF (a CRLF py.sh makes the guards fail open)
         run: git ls-files --eol claude/hooks/py.sh | grep -q "i/lf.*w/lf"
       - run: uvx ruff@0.17.2 check . && uvx ruff@0.17.2 format --check .
-      - run: uv run --no-project --with pytest --with pytest-xdist pytest -q -rs -n auto --dist worksteal tests
+      - run: uv run --no-project --with pytest --with pytest-xdist --with pre-commit pytest -q -rs --durations=15 -n auto --dist worksteal tests
       - name: install.py --check prints a report and changes nothing
         run: uv run --no-project python install.py --check
       - name: install.sh --check finds a Python and starts install.py

@@ -1,0 +1,11 @@
+  - repo: local
+    hooks:
+      # All checks at the same time. Its report also shows when it passes: it can hold a warning.
+      - id: ci-local
+        name: Local CI (scripts/ci-local.sh)
+        entry: bash scripts/ci-local.sh
+        language: system
+        pass_filenames: false
+        always_run: true
+        verbose: true
+        stages: [pre-push]

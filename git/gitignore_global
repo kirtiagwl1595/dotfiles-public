@@ -21,6 +21,8 @@ CLAUDE.local.md
 **/.claude/settings.local.json
 .claude/lessons/
 .claude/audits/
+.claude/map/
+.claude/ci-local.sh
 .claude/loop-runs/
 # Claude makes its worktrees here: `git add -A` would stage one as an embedded repo
 .claude/worktrees/

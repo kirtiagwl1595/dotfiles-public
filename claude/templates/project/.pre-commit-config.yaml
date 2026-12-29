@@ -1,3 +1,6 @@
+# `pre-commit install` sets up both Git hooks. A hook with no `stages:` runs at a commit only.
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.6

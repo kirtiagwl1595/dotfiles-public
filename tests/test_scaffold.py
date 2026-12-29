@@ -23,6 +23,7 @@ COMMON = {
     "docs/README.md",
     "docs/design.md",
     "docs/decisions.md",
+    "docs/backlog.md",
     ".github/pull_request_template.md",
 }
 PRIVATE = {
@@ -98,7 +99,8 @@ def test_agents_md_names_only_files_that_exist(project):
     root, _, private = project
     section = read(root / "AGENTS.md").split("## Read when you need it")[1]
     links = re.findall(r"`([\w./-]+\.md)`", section)
-    assert {"ARCHITECTURE.md", "docs/design.md", "docs/decisions.md"} <= set(links)
+    want = {"docs/design.md", "docs/decisions.md", "docs/backlog.md"}
+    assert want | {"ARCHITECTURE.md"} <= set(links)
     assert not [x for x in links if not (root / x).is_file()]
     assert ("docs/threat-model.md" in links) == private
 
@@ -132,14 +134,48 @@ def test_pre_commit_blocks_data_files_only_in_a_private_project(project):
 
     for path in ("data/x.txt", "customers.csv", "a/b.XLSX", "x.sqlite", "o.parquet"):
         assert rejects(path), path
+    # Raw run output can hold private text in any format (D47)
+    for path in ("output/a.md", "evals/output/run.txt", "evals/output/x/.gitignore"):
+        assert rejects(path), path
     for path in (
         "tests/fixtures/customers.csv",
         "data/raw/.gitignore",
         "evals/cases.jsonl",
         "src/data.py",
         "src/data/load.py",
+        "evals/output/.gitignore",
+        "src/output.py",
+        "src/throughput/a.py",
     ):
         assert not rejects(path), path
+
+
+@pytest.mark.parametrize("args", [(), ("--private",), ("--existing",)])
+def test_evals_come_only_when_they_are_asked_for(tmp_path, args):
+    """A folder with no job is a wrong sign for the next reader (D47)."""
+    plain, evals = tmp_path / "plain", tmp_path / "evals"
+    assert run("python", plain, *args).returncode == 0
+    assert run("python", evals, "--evals", *args).returncode == 0
+    extra = files(evals) - files(plain)
+    assert extra == {"evals/cases.jsonl", "evals/test_evals.py"}
+    if "--existing" not in args:
+        assert "eval" not in read(plain / "AGENTS.md")
+        assert "`evals/cases.jsonl`" in read(evals / "AGENTS.md")
+
+
+def test_evals_are_python_only(tmp_path):
+    result = run("rust", tmp_path, "--evals")
+    assert result.returncode == 2 and "python" in result.stderr
+    assert not files(tmp_path)
+
+
+def test_the_backlog_alone_has_no_dead_link(tmp_path):
+    """A repo without the standard docs gets this one file (D40), so it can link to none."""
+    result = run("other", tmp_path, "--existing", "--only", "docs/backlog.md")
+    assert result.returncode == 0, result.stderr
+    text = read(tmp_path / "docs/backlog.md")
+    links = re.findall(r"\]\((?!https?:|#)([^)#]+)", text)
+    assert not [x for x in links if not (tmp_path / "docs" / x).is_file()]
 
 
 def test_a_second_run_changes_nothing(project):
@@ -298,6 +334,64 @@ def test_a_rust_project_passes_its_own_tests(tmp_path):
     if "rustup" in result.stderr and "toolchain" in result.stderr:
         pytest.skip("cargo has no toolchain here")
     assert result.returncode == 0, result.stderr
+
+
+def doc_tests(tmp_path, added):
+    root = tmp_path / "churn-model"
+    assert run("python", root).returncode == 0
+    (root / "main.py").touch()
+    for name, text in added.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        old = read(path) if path.exists() else ""
+        path.write_text(old + text, encoding="utf-8")
+    return project_tests(root, "tests/test_docs.py")
+
+
+CONTEXT = """# evals: score the answers
+
+## Inputs
+- Reference (every run): `data/cases.md`
+- Working (this run): `../collect/output/pages.md`
+
+## Outputs
+- `output/score.md`: the raw answers.
+"""
+
+
+@pytest.mark.parametrize(
+    "added, ok",
+    [
+        (
+            {
+                "docs/backlog.md": "\nOn 2026-01-02 add `src/export.py`,\n"
+                "then `uv run python -m export`.\n"
+            },
+            True,
+        ),
+        (
+            {
+                "docs/sub/backlog.md": "On 2026-01-02.\n",
+                "docs/README.md": "\n[Sub](sub/)\n",
+            },
+            False,
+        ),
+        ({"scores/data/cases.md": "one\n", "scores/CONTEXT.md": CONTEXT}, True),
+        ({"scores/CONTEXT.md": CONTEXT}, False),
+        ({"scores/output/score.md": "It read `src/gone.py`.\n"}, True),
+        (
+            {
+                "docs/map/README.md": "[graph](graph.md)\n",
+                "docs/map/graph.md": "Files: `main.py`\n",
+            },
+            True,
+        ),
+    ],
+    ids=["backlog", "other-backlog", "context", "context-gone", "output", "map"],
+)
+def test_the_doc_rules_of_a_new_project(tmp_path, added, ok):
+    result = doc_tests(tmp_path, added)
+    assert (result.returncode == 0) == ok, result.stdout + result.stderr
 
 
 def test_the_skills_use_the_script():

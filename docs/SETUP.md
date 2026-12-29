@@ -9,9 +9,9 @@ Start with the [README](../README.md) for what this repo does and how to install
  install.py                               the installer (--check first, --only STEP, pkg ...)
  packages/                                packages.json (one list for brew, apt, winget), pkgs.py
  shell/                                   zsh block, PowerShell profile, vim, starship, editorconfig
- git/                                     config.shared, config.delta, gitignore_global
+ git/                                     config.shared, config.delta, gitignore_global, protect-main.sh
  scripts/                                 bundle, backup, macOS defaults, Jena, skill zip, checks
- docs/                                    this file, decisions.md, the guide page
+ docs/                                    README.md (the map of the docs), this file, decisions, backlog, the guide page
  claude/                                  Claude Code
  ├── CLAUDE.md, CLAUDE.style.md           shared rules and writing style, imported by ~/.claude/CLAUDE.md
  ├── rules/                               path-scoped rules (rust.md), linked to ~/.claude/rules/
@@ -20,6 +20,10 @@ Start with the [README](../README.md) for what this repo does and how to install
  ├── settings.sandbox.json                merged too, on macOS and Linux only
  ├── merge_settings.py                    the merge: your values stay
  ├── repo_setup.py, forge.sh              helpers of the setup-repo skill
+ ├── setup_docs.py, setup_layout.py       the checks behind `repo_setup.py docs` and `layout`
+ ├── setup_ci.py                          the local CI of a project: its files, and the check behind `repo_setup.py ci`
+ ├── check_actions.py                     checks that the action versions of a repo exist
+ ├── LAYOUT-RULES.md                      the folder rules for every project
  ├── scaffold.py                          copies the project templates, never overwrites a file
  ├── statusline.sh                        the status line
  ├── .claude-plugin/                      makes this folder a plugin (safe-lean) and a marketplace
@@ -52,19 +56,19 @@ Guards block. They fail closed: input a guard cannot parse is blocked (exit 2), 
 | `guard_secrets.py` | PreToolUse, file tools and Bash | Blocks private folders and files (SSH, cloud and git credentials, keychains, `.env` files, `~/Documents`) from one table of roots, for file tools, shell words and globs. A PowerShell write (`Set-Content`, `Out-File`, `Add-Content`) counts as a write. |
 | `guard_bash.py` | PreToolUse, Bash and PowerShell | Runs the Bash guards below, and the Bash form of `guard_private_terms`, in one Python process. The strongest result wins: block, deny, ask. |
 | `guard_pip.py` | through `guard_bash` | Blocks `pip install`, also `python -m pip` and `py -m pip` |
-| `guard_main_branch.py` | through `guard_bash` | Blocks history writes on `main` or `master`. Opt out per repo: `git config claude.allowMain true`. |
-| `guard_compound.py` | through `guard_bash` | One lexer and a table of checks. Splits a compound command and checks each part against the ask and deny rules. Denies a download piped into a shell. Denies a command from the Bash tool that it cannot parse, and asks for one from the PowerShell tool. Asks for a forced branch delete and for a git command that skips the Git hooks, in each spelling that git accepts, and when `uv`, `uvx` or `pipx` starts `hf` with a command that an ask rule lists. |
+| `guard_main_branch.py` | through `guard_bash` | Blocks history writes on `main` or `master`, in every folder that a loop, a block or a subshell can name. When it cannot know the folder, it blocks and asks for the path in plain words (D44). From any branch, it blocks a command that moves or deletes `main` (D45). Opt out per repo, in your own terminal: `git config claude.allowMain true`. |
+| `guard_compound.py` | through `guard_bash` | One lexer and a table of checks. Splits a compound command and checks each part against the ask and deny rules. Denies a download piped into a shell. Denies `env -S "<command>"`, which hides a command in a text. Denies a command from the Bash tool that it cannot parse, and asks for one from the PowerShell tool. Asks for a forced branch delete and for a git command that skips the Git hooks, in each spelling that git accepts, and when `uv`, `uvx` or `pipx` starts `hf` with a command that an ask rule lists. Denies a `gh` or `glab` filter that reads the environment, or that holds text which the shell builds (D46). Denies a command that switches the protection of `main` off: a write of `claude.allowMain` or of a `hook.*` setting, or a drop of `CLAUDECODE` (D45). |
 | `guard_private_terms.py` | PreToolUse, file tools | Blocks a term from your own list when written into lessons, Claude memory or a `dotfiles` repo |
-| `guard_live_checkout.py` | through `guard_bash` | Off until you list a clone in `~/.config/claude/live-checkout.txt` |
+| `guard_live_checkout.py` | through `guard_bash` | Off until you list a clone in `~/.config/claude/live-checkout.txt`. Denies a Git write whose folder it cannot know. |
 
-The advisory hooks (`after_python_edit`, `notify`, the weekly report of the deny log) and the opt-in Stop hooks (`test_gate`, `lesson_gate`) start with `py.sh --advisory`, or exit at once without their switch file. They never block your prompts.
+The advisory hooks (`after_python_edit`, `notify`, `log_prompts`, the weekly report of the deny log) and the opt-in Stop hooks (`test_gate`, `lesson_gate`) start with `py.sh --advisory`, or exit at once without their switch file. They never block your prompts.
 
 **Safe git in hooks.** A hook runs git outside the sandbox, in the folder of the call. A repo config there can name commands that git runs even to read. Each git call of a hook switches these off: the file system monitor, Git hooks (files, and hooks that the config names), the signature program, filter, textconv, diff and merge drivers, git in submodules, and the lazy fetch of a partial clone. The values are right for one repo, so a gate loads them again when it goes to another folder. The code is `claude/hooks/_git.py`. The status line runs outside the sandbox too and uses the same values. Without them, it shows the branch and no count. The shell hooks also start Python isolated, so a `json.py` in the project folder is not loaded. Two limits:
 
 - A change inside the work tree of a submodule does not start `test_gate` or `lesson_gate`.
 - In a repo with its own `git lfs install --local`, that filter is off for the reads of a hook.
 
-**Deny log.** Each block, deny or ask of a guard adds one line: date, hook, guard, kind, session id, check name. It never holds a path, a command or the reason text, because those can name a secret. The code is `claude/hooks/_deny_log.py`. At session start it shows you (not Claude) the report of the last 7 days, at most once in 7 days. A failed write never changes the decision of a guard. Nothing is written in an eval run (`EVAL_RUN`), or without `CLAUDE_PLUGIN_DATA`, which Claude Code sets for plugin hooks.
+**Deny log.** Each block, deny or ask of a guard adds one line: date, hook, guard, kind, session id, check name. It never holds a path, a command or the reason text, because those can name a secret. The code is `claude/hooks/_deny_log.py`. At session start it shows you (not Claude) the report of the last 7 days, at most once in 7 days. The hook `log_prompts.py` (event `PermissionRequest`) adds a line of the kind `prompt` when a dialog opens that a guard asked for, so the report shows asks and real prompts apart (D39). It never decides. A failed write never changes the decision of a guard. Nothing is written in an eval run (`EVAL_RUN`), or without `CLAUDE_PLUGIN_DATA`, which Claude Code sets for plugin hooks.
 
 The log is `deny-log.tsv` in `~/.claude/plugins/data/safe-lean-dotfiles-public/` (Windows: `%USERPROFILE%\.claude\plugins\data\safe-lean-dotfiles-public\`). To print the report:
 
@@ -75,11 +79,25 @@ The log is `deny-log.tsv` in `~/.claude/plugins/data/safe-lean-dotfiles-public/`
 
 The report covers the last 30 days. `--days N` changes that, and `--log FILE` reads another log file.
 
-**Old hook names.** Six scripts of removed hooks stay as empty files until 0.6.0: `guard_loop.py`, `loop_hook.py`, `graphify_hint.sh`, `churn_watch.py`, `coach_prompt.py`, `guard_egm.py`. A session that was open during the update still calls them. Without the file, the hook would exit 2 and block that session.
+**The Git hook for `main`.** The guards read the text of a command, so they do not see a `git` call in a script, an alias or a function. The opt-in step `install.py --only protect-main` adds `git/protect-main.sh` as a `reference-transaction` and a `pre-push` hook (Git 2.54 or later, D45). The hooks of a repo still run next to it.
+
+| Topic | Fact |
+|---|---|
+| Who is checked | Only a process with `CLAUDECODE` set: Claude, and a `!` command that you type in Claude Code |
+| What it writes | `~/.config/claude/protect-main.gitconfig`, which names the script in your clone, and an `[include]` of it at the top of `~/.gitconfig`. `git/config.shared` does not name the hook, so a `git pull` never switches it on. |
+| What it allows | A first commit, a clone, a move to a commit that `origin/<branch>` has, a repo in a temp folder, a repo with `claude.allowMain` |
+| Temp folders | macOS and Linux: `/tmp/`, `/var/folders/`. Windows: only `AppData\Local\Temp` below `Users`. |
+| When it fails | Only exit 3 of the script stops Git. A missing or broken script prints "main is not protected" and stops nothing. |
+| State | `install.py --check` says `ok`, `would`, `skipped` (old Git) or `warning` (switched off, script gone, sandbox cannot read it) |
+| Limits | `env -i`, `git push --no-verify`, a direct write in `.git/refs`, a tool that does not use `git`, and `git branch -C x main` get past it. Only `origin` is trusted, so a pull from `upstream` into `main` stops. |
+
+Git ends each command with an error when it may not read an included file. So `install.py` first lets the sandbox read the file, and refuses the step without that. If you remove that `allowRead` entry later, Git fails in the sandbox: run `install.py --only settings`.
+
+**Removed hook names.** 0.6.0 deletes the 6 empty scripts of the hooks that 0.4.0 removed. A session that is still open from 0.3.0 or earlier calls them and stops. Restart Claude Code after the update.
 
 The `guard_compound` check is not a security boundary. The sandbox and the network allowlist are the real control. A form is covered only if a test in `tests/test_guard_compound.py` covers it.
 
-Change a hook: write the test first, run `uv run --no-project --with pytest --with pytest-xdist pytest -q -n auto --dist worksteal tests`, raise `version` in `claude/.claude-plugin/plugin.json`, add a section to `CHANGELOG.md`, then run `claude plugin update safe-lean@dotfiles-public`. Claude Code copies a plugin once for each version. New hook entries load in the next session. Where `claude plugin list` shows that the plugin is read from your clone, the working tree runs, and a changed hook script runs at the next call.
+Change a hook: write the test first, run `uv run --no-project --with pytest --with pytest-xdist --with pre-commit pytest -q -n auto --dist worksteal tests`, raise `version` in `claude/.claude-plugin/plugin.json`, add a section to `CHANGELOG.md`, then run `claude plugin update safe-lean@dotfiles-public`. Claude Code copies a plugin once for each version. New hook entries load in the next session. Where `claude plugin list` shows that the plugin is read from your clone, the working tree runs, and a changed hook script runs at the next call.
 
 ## 4. Permissions (`settings.base.json`)
 
@@ -163,7 +181,7 @@ Each installed plugin adds its skill descriptions to every session. Leave a plug
 
 ```
 claude plugin list                                        # safe-lean is enabled
-uv run --no-project --with pytest --with pytest-xdist pytest -q -n auto --dist worksteal tests   # all pass
+uv run --no-project --with pytest --with pytest-xdist --with pre-commit pytest -q -n auto --dist worksteal tests   # all pass
 ```
 
 In a new Claude Code session:

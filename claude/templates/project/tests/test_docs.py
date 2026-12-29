@@ -6,6 +6,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
 DOCS = ROOT / "docs"
+# Unbuilt work: it may hold dates and paths of files to come
+BACKLOG = DOCS / "backlog.md"
 DATED = {
     "results",
     "plans",
@@ -33,7 +35,10 @@ def doc_files():
 
 
 def is_living(path):
-    return not (path.is_relative_to(DOCS) and DATED & set(path.relative_to(DOCS).parts))
+    if "output" in path.relative_to(ROOT).parts[:-1]:  # raw run output
+        return False
+    dated = path.is_relative_to(DOCS) and DATED & set(path.relative_to(DOCS).parts)
+    return path != BACKLOG and not dated
 
 
 def has_section(path, number):
@@ -49,6 +54,8 @@ def module_exists(name):
 def test_doc_commands_point_to_real_code():
     missing = []
     for doc in doc_files():
+        if doc == BACKLOG:
+            continue
         for snippet in CODE.findall(doc.read_text(encoding="utf-8")):
             missing += [
                 f"{doc.name}: {m}"
@@ -77,7 +84,7 @@ def test_section_citations_resolve():
 
 
 def test_living_docs_name_paths_that_exist():
-    # An unbuilt item is allowed when its line says "Planned".
+    # An unbuilt item is allowed when its line says "Planned", and an `output/` file before its run.
     bad = []
     for doc in filter(is_living, doc_files()):
         for line in doc.read_text(encoding="utf-8").splitlines():
@@ -85,7 +92,9 @@ def test_living_docs_name_paths_that_exist():
                 continue
             for token in CODE.findall(line):
                 if PATH.match(token) and not (
-                    (ROOT / token).exists()
+                    "output" in Path(token).parts
+                    or (ROOT / token).exists()
+                    or (doc.parent / token).exists()  # a CONTEXT.md, a card
                     or (DOCS / token).exists()
                     or any((ROOT / "src").glob(f"**/{token}"))
                 ):

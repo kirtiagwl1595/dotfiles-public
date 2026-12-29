@@ -76,14 +76,20 @@ def repo_setup_lines(repos, *args):
     return p.stdout.replace(repos.as_posix(), "ROOT").splitlines()
 
 
-NOTE = "  (no CLAUDE.md: run `claude` there, then /setup-repo)"
-NO_AGENTS = "  (no AGENTS.md: other AI tools do not get the rules, run /setup-repo)"
+FIX = "  (run `claude` there, then /setup-repo: "
+NOTE = FIX + "no CLAUDE.md, no AGENTS.md, no docs/backlog.md)"
+NO_AGENTS = FIX + "no AGENTS.md, no docs/backlog.md)"
 SCAN = "  ✓ scanning ~/git"
-DIRTY = "  ! dirty: has uncommitted changes, skipped (commit or stash, then run again)"
+DIRTY = (
+    "  ! dirty: has uncommitted changes, skipped (commit or stash, then run again)"
+    + NOTE
+)
 TEAM = "  ✓ team: team repo, skipped (only your own repos are changed; SAFE_LEAN_REPOS_ALL=1 for all)"
 SECRET = "  ! {}: personal/secret files are tracked: {}. They stay in git history: rotate any key in them."
 HINT = "      To untrack (copy the files first: merging that commit deletes them from disk): repo_setup.py apply ROOT --untrack"
-DETACHED = "  ! loose: detached HEAD, skipped (switch to a branch, then run again)"
+DETACHED = (
+    "  ! loose: detached HEAD, skipped (switch to a branch, then run again)" + NOTE
+)
 READY = "  ✓ {}: ready on chore/claude-forward, waiting for you to merge it into main (no remote)"
 READY_TO_PUSH = (
     "  ✓ {}: ready on chore/claude-forward, waiting for you to push + merge it (PR/MR)"
@@ -206,7 +212,11 @@ def test_setup_is_built_from_the_default_branch(repos):
     assert run_git(repo, "rev-parse", "HEAD") == tip
 
 
-STALE = "  ! case: chore/claude-forward is stale ({}), do not merge it as setup. {}"
+# The note comes before the remedy, which can end in a command to copy
+STALE = (
+    "  ! case: chore/claude-forward is stale ({}), do not merge it as setup."
+    "  (after that branch is sorted out, " + NOTE.removeprefix("  (") + " {}"
+)
 RENAME = (
     "Rename it, then run again:"
     " git -C ROOT/case branch -m chore/claude-forward chore/claude-forward-old"

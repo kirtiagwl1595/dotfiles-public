@@ -1,0 +1,31 @@
+name: ci
+# Runs the same checks as the Git hook on your computer: scripts/ci-local.sh. Change the checks there.
+on:
+  push:
+    branches: [<default-branch>]
+  pull_request:
+permissions:
+  contents: read
+# A new push stops the older run of the same pull request. Every other run has its own group:
+# in a shared group, a third push to the default branch would cancel the run that waits
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 <!-- if python -->
+        with: <!-- if python -->
+          enable-cache: true <!-- if python -->
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy <!-- if rust -->
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3 <!-- if rust -->
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0 <!-- if node -->
+        with: <!-- if node -->
+          node-version: 24 <!-- if node -->
+          cache: npm <!-- if node -->
+      - run: npm ci <!-- if node -->
+      # Planned (M1): install the tools of this language here <!-- if other -->
+      - run: bash scripts/ci-local.sh

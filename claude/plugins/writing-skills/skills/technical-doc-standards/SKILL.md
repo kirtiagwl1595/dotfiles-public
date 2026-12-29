@@ -105,9 +105,9 @@ For a design doc, spec or reference doc, the runbook structure above does not ap
 
 - **Same commit.** A behaviour change updates its living doc in the same commit as the code (Google engineering practices).
 - **Now, or Planned.** State what exists now. Mark each unbuilt item `Planned (<milestone>)`. Delete dead text. A doc that contradicts the code is a blocker.
-- **Living and dated apart.** Rules go in living docs. Measured numbers, run IDs and dates go in dated records (Diátaxis separates reference from other content).
+- **Living and dated apart.** Rules go in living docs. Measured numbers, run IDs and dates go in dated records (Diátaxis separates reference from other content). Raw run output goes to `output/` in the folder of the run, and the page that explains it to `docs/results/`.
 - **Decisions are records.** Do not edit an accepted decision. A new one supersedes it and lists the sections it changes (AWS ADR guidance).
-- **State a contract once.** Define it in one place and link the code symbol for fields, flags and defaults. Say this policy in the repo, so reviewers do not ask for copies.
+- **State a contract once.** Define it in one place and link the code symbol for fields, flags and defaults. Say this policy in the repo, so reviewers do not ask for copies. `ARCHITECTURE.md` holds the parts and the invariants. `docs/map/`, if the repo has one, holds what else changes with a part, and nothing else.
 - **Stable citations.** Section numbers never change. A citation names its file.
 - **One term for one concept.** Define it once (Microsoft Writing Style Guide).
 

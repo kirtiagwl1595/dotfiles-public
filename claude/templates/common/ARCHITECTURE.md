@@ -1,6 +1,6 @@
 # Architecture
 
-This page states what the code does now. Mark an unbuilt part `Planned (<milestone>)`. Reasons are in `docs/decisions.md`.
+This page states what the code does now. Mark an unbuilt part `Planned (<milestone>)`. Reasons are in `docs/decisions.md`. What else changes with a part is in `docs/map/`, if that folder exists.
 
 ## What exists now
 

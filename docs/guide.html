@@ -110,10 +110,13 @@ project</a>
 <ul>
 <li><a href="#one-rules-file-for-every-ai-tool" id="toc-one-rules-file-for-every-ai-tool">One rules file for every AI
 tool</a></li>
+<li><a href="#the-local-ci-of-a-project" id="toc-the-local-ci-of-a-project">The local CI of a project</a></li>
 <li><a href="#rust" id="toc-rust">Rust</a></li>
 </ul></li>
 <li><a href="#what-the-guards-do-for-you" id="toc-what-the-guards-do-for-you">6. What the guards do for you</a>
 <ul>
+<li><a href="#keep-main-in-place-in-git-itself" id="toc-keep-main-in-place-in-git-itself">Keep <code>main</code> in
+place in Git itself</a></li>
 <li><a href="#the-deny-log" id="toc-the-deny-log">The deny log</a></li>
 <li><a href="#permission-modes" id="toc-permission-modes">Permission
 modes</a></li>
@@ -131,7 +134,14 @@ opinion</a></li>
 <li><a href="#optional-plugins" id="toc-optional-plugins">Optional
 plugins</a></li>
 </ul></li>
-<li><a href="#set-up-one-repo-or-many" id="toc-set-up-one-repo-or-many">9. Set up one repo or many</a></li>
+<li><a href="#set-up-one-repo-or-many" id="toc-set-up-one-repo-or-many">9. Set up one repo or many</a>
+<ul>
+<li><a href="#a-repo-that-is-not-yours-to-set-up" id="toc-a-repo-that-is-not-yours-to-set-up">A repo that is not yours to
+set up</a></li>
+<li><a href="#folder-rules" id="toc-folder-rules">Folder rules</a></li>
+<li><a href="#github-and-gitlab-forge.sh" id="toc-github-and-gitlab-forge.sh">GitHub and GitLab:
+<code>forge.sh</code></a></li>
+</ul></li>
 <li><a href="#the-status-line" id="toc-the-status-line">10. The status
 line</a></li>
 <li><a href="#save-tokens" id="toc-save-tokens">11. Save tokens</a></li>
@@ -623,8 +633,9 @@ is optional: a missing tool skips its lines. Put your own extra lines in
 <tr>
 <td><code>newproj &lt;dir&gt;</code></td>
 <td>A new uv project with a Jupyter kernel and the project files of
-<code>claude/scaffold.py</code>. For private data:
-<code>newproj &lt;dir&gt; --private</code></td>
+<code>claude/scaffold.py</code>. For private data, add
+<code>--private</code>. For a project that calls an LLM, add
+<code>--evals</code>.</td>
 </tr>
 <tr>
 <td><code>cw &lt;task&gt;</code></td>
@@ -703,14 +714,16 @@ Jupyter kernel and writes the project files.</li>
 ├── .claude/settings.json     project permissions (not on native Windows)
 ├── README.md
 ├── .github/                  pull request template
-├── .pre-commit-config.yaml   ruff, key checks, gitleaks and pytest before each commit
+├── .pre-commit-config.yaml   ruff, key checks, gitleaks and pytest before each commit; the local CI before each push
+├── .gitattributes            shell scripts keep LF line ends, also on Windows
+├── scripts/ci-local.sh       the local CI: all checks at the same time
 ├── pyproject.toml, uv.lock   packages (uv add ...)
 ├── src/                      code that is kept
 ├── tests/                    pytest: a smoke test and a doc test
-├── evals/                    golden examples (section 12)
+├── evals/                    golden examples, only with --evals (section 12)
 ├── notebooks/                Jupyter
 ├── data/raw/                 input data (never committed)
-└── docs/                     doc rules, design.md, decisions.md</code></pre>
+└── docs/                     doc rules, design.md, decisions.md, backlog.md</code></pre>
 <h2 id="one-rules-file-for-every-ai-tool">One rules file for every AI
 tool</h2>
 <p><code>AGENTS.md</code> holds the rules of a project. It is an <a href="https://agents.md">open standard</a> that many AI coding tools
@@ -745,9 +758,25 @@ your clone:</p>
 fixtures and a commit check that rejects data files</td>
 </tr>
 <tr>
+<td><code>--evals</code></td>
+<td>Python only, for a project that calls an LLM: adds golden examples
+in <code>evals/</code></td>
+</tr>
+<tr>
+<td><code>--only &lt;file&gt;</code></td>
+<td>Adds one file of the standard, for example
+<code>docs/backlog.md</code>. When the repo has that doc under another
+name, it adds nothing and prints the <code>git mv</code> command.</td>
+</tr>
+<tr>
 <td><code>--existing</code></td>
 <td>For a repo that has code: adds only the docs, the commit checks and
 the doc test</td>
+</tr>
+<tr>
+<td><code>--ci</code></td>
+<td>Adds only the local CI (next section). It also takes the kind
+<code>node</code>.</td>
 </tr>
 <tr>
 <td><code>--check</code></td>
@@ -761,6 +790,65 @@ question.</p>
 <p>The commit checks start after <code>uvx pre-commit install</code>.
 They need <code>gitleaks</code> on PATH: it is in the
 <code>dev-checks</code> package group (section 4).</p>
+<h2 id="the-local-ci-of-a-project">The local CI of a project</h2>
+<p><code>scripts/ci-local.sh</code> runs the lint, the type check, the
+tests and the build of a project at the same time, on your computer. The
+<code>ci-local</code> hook starts it before each <code>git push</code>,
+and a check that fails stops the push. A new project has it. For a
+project that exists, use <code>/setup-repo</code>, or run this from the
+root of your clone:</p>
+<pre><code>bash claude/hooks/py.sh ../scaffold.py &lt;python|rust|node|other&gt; &lt;dir&gt; --ci</code></pre>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>Task</th>
+<th>How</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Turn it on, once for each clone</td>
+<td><code>uvx pre-commit install --allow-missing-config</code></td>
+</tr>
+<tr>
+<td>Run it with no push</td>
+<td><code>bash scripts/ci-local.sh</code></td>
+</tr>
+<tr>
+<td>Add or remove a check</td>
+<td>Change the list <code>CHECKS</code> at the top of the script. While
+the list is empty, each push stops.</td>
+</tr>
+<tr>
+<td>Skip it one time</td>
+<td><code>git push --no-verify</code></td>
+</tr>
+<tr>
+<td>Run it on a Git server too</td>
+<td>Add <code>--server github</code> or <code>--server gitlab</code> to
+the command above. The job calls the same script.</td>
+</tr>
+<tr>
+<td>Use it in a team repo</td>
+<td>Add <code>--team</code>. It writes only
+<code>.claude/ci-local.sh</code>, which Git ignores. No hook runs
+it.</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>The Python list needs <code>uv.lock</code> and the packages
+<code>ruff</code>, <code>pytest</code> and <code>pytest-xdist</code>.
+The command names what is missing.</li>
+<li>On Windows, the script runs in the Bash that Git for Windows
+brings.</li>
+<li>The GitLab file has not run on a GitLab server yet. Check it with
+<code>glab ci lint</code> before you trust it.</li>
+</ul>
 <h2 id="rust">Rust</h2>
 <p>Rust is an option for a new project. Python stays the default. Ask
 for it, for example “start a new Rust project called log-filter”. You
@@ -825,9 +913,12 @@ open.</p>
 <td>Blocked. Says “use <code>uv add</code>”.</td>
 </tr>
 <tr>
-<td>commits, pushes or merges on <code>main</code></td>
+<td>commits, pushes or merges on <code>main</code>, or moves
+<code>main</code> from another branch</td>
 <td><code>guard_main_branch</code></td>
-<td>Blocked. Says “make a branch”.</td>
+<td>Blocked. Says “make a branch”. Also blocked when a loop or a
+variable hides which repo the command changes: Claude then writes the
+path in plain words.</td>
 </tr>
 <tr>
 <td>reads or writes SSH keys, cloud or git credentials, keychains,
@@ -839,9 +930,12 @@ open.</p>
 <td>chains commands (<code>a &amp;&amp; b</code>, <code>$(...)</code>,
 <code>bash -c</code>)</td>
 <td><code>guard_compound</code></td>
-<td>Checks each part against the ask and deny rules. Denies a command
-from the Bash tool that it cannot parse (asks for PowerShell). Asks for
-a forced branch delete and for a git command that skips the Git hooks.
+<td>Checks each part against the ask and deny rules. Denies
+<code>env -S &quot;&lt;command&gt;&quot;</code>, which hides a command in a text.
+Denies a command from the Bash tool that it cannot parse (asks for
+PowerShell). Asks for a forced branch delete and for a git command that
+skips the Git hooks. Denies a <code>gh</code> or <code>glab</code>
+filter that reads the environment, because it could print a token.
 Outside the sandbox, denies a chain of steps that are not all
 allowed.</td>
 </tr>
@@ -856,7 +950,49 @@ file: no effect.</td>
 </tbody>
 </table>
 <p>Opt out of the main-branch guard for one repo:
-<code>git config claude.allowMain true</code>.</p>
+<code>git config claude.allowMain true</code>. Run it in your own
+terminal: <code>guard_compound</code> blocks it for Claude.</p>
+<h2 id="keep-main-in-place-in-git-itself">Keep <code>main</code> in
+place in Git itself</h2>
+<p>The guard reads the command that Claude types. It cannot see a
+<code>git</code> call inside a script, an alias or a function. The
+install step <code>protect-main</code> adds a Git hook for that. It
+needs Git 2.54 or later, and it asks first.</p>
+<table>
+<thead>
+<tr>
+<th>OS</th>
+<th>Command, from the root of your clone</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>macOS, Linux</td>
+<td><code>python3 install.py --only protect-main</code></td>
+</tr>
+<tr>
+<td>Windows</td>
+<td><code>py install.py --only protect-main</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>It stops a change, a delete or a rename of <code>main</code> and
+<code>master</code>, and a push to a <code>main</code> that exists on
+the server. It checks only commands that start inside Claude Code, also
+the ones that you type there with <code>!</code>. Your own terminal is
+free.</li>
+<li>It allows the first commit of a repo, a clone, a move to a commit
+that <code>origin</code> already has (<code>git pull</code>), and a repo
+in a temp folder.</li>
+<li>After a stop, <code>main</code> did not move, but files can be
+staged.</li>
+<li>It stops mistakes, not a program that wants to get past it:
+<code>git push --no-verify</code> or <code>env -i</code> does.</li>
+<li>After you move your clone, run the full install again.</li>
+</ul>
+<p>To switch it off, remove the <code>[include]</code> of
+<code>protect-main.gitconfig</code> from <code>~/.gitconfig</code>.</p>
 <p>The deny rules also stop Claude’s file tools from editing
 <code>.git/config</code> and <code>.git/hooks/</code>, in the current
 project and in every repo below <code>~/git</code>. A Git hook runs code
@@ -870,8 +1006,8 @@ section “What each guard blocks”.</p>
 date, the hook, the guard, the kind, the session id and a short check
 name. The log never holds a path, a command or the reason text.</p>
 <p>At the start of a session, at most once in 7 days, you see a report
-of the last 7 days: denies, repeat tries, and which check asked how
-often. Claude does not get this text.</p>
+of the last 7 days: denies, repeat tries, which check asked how often,
+and how many prompts a guard caused. Claude does not get this text.</p>
 <p>The log is <code>deny-log.tsv</code> in
 <code>~/.claude/plugins/data/safe-lean-dotfiles-public/</code> (Windows:
 <code>%USERPROFILE%\.claude\plugins\data\safe-lean-dotfiles-public\</code>).
@@ -979,6 +1115,12 @@ once in 7 days</td>
 <td>yes</td>
 </tr>
 <tr>
+<td><code>log_prompts</code></td>
+<td>Counts the prompts that a guard caused, for the deny log. It never
+decides.</td>
+<td>yes</td>
+</tr>
+<tr>
 <td><code>test_gate</code></td>
 <td>Runs the repo’s tests when Claude says it is done and
 <code>.py</code> files changed. It uses the repo’s <code>.venv</code>
@@ -1027,8 +1169,10 @@ live copy of your config. Claude then works in a worktree of that clone
 <td><code>/setup-repo</code></td>
 <td>Makes the current repo ready for Claude and other AI tools
 (<code>AGENTS.md</code>, <code>CLAUDE.md</code>) on branch
-<code>chore/claude-forward</code>. Asks before push and PR. A team repo
-gets only local, ignored files.</td>
+<code>chore/claude-forward</code>. Checks the docs, the folder rules and
+the action versions (section 9). Asks before push and PR. A team repo
+gets only local, ignored files, unless you type
+<code>--shared</code>.</td>
 </tr>
 <tr>
 <td><code>/new-project</code></td>
@@ -1177,6 +1321,26 @@ files. The files stay on disk.</td>
 your own repo</td>
 </tr>
 <tr>
+<td><code>bash claude/hooks/py.sh ../repo_setup.py docs &lt;repo&gt; [--ref=&lt;branch&gt;]</code></td>
+<td>One line for each doc of the project standard: <code>✓</code> is in
+order, <code>!</code> needs a fix. Changes nothing.</td>
+</tr>
+<tr>
+<td><code>bash claude/hooks/py.sh ../repo_setup.py layout &lt;repo&gt; [--ref=&lt;branch&gt;]</code></td>
+<td>Checks the folder rules: <code>!</code> is a fault, <code>~</code> a
+hint, <code>=</code> a fault that you accepted. Changes nothing.</td>
+</tr>
+<tr>
+<td><code>bash claude/hooks/py.sh ../repo_setup.py ci &lt;repo&gt; [--ref=&lt;branch&gt;]</code></td>
+<td>Checks the local CI: the script, its hook, and if this clone has the
+hook. Changes nothing.</td>
+</tr>
+<tr>
+<td><code>bash claude/hooks/py.sh ../check_actions.py &lt;repo&gt;</code></td>
+<td>Checks that each action version in the GitHub workflows exists. Exit
+1: one does not. Needs github.com, no login.</td>
+</tr>
+<tr>
 <td><code>bash claude/hooks/py.sh ../repo_setup.py protect &lt;repo&gt;</code></td>
 <td>Locks <code>.git/hooks</code> and <code>.git/config</code> for
 Claude in a repo outside <code>~/git</code>, in the ignored
@@ -1197,12 +1361,51 @@ switched.</li>
 stale. Do not merge a stale branch as setup. The tool never deletes or
 rewrites it.</li>
 <li>It never pushes.</li>
-<li>It notes a repo that has no <code>CLAUDE.md</code> or no
-<code>AGENTS.md</code>. Run <code>/setup-repo</code> there: it writes
-both, and it offers the project files of <code>scaffold.py</code>.</li>
+<li>It names the docs that a repo lacks, and its layout faults. Run
+<code>/setup-repo</code> there: it offers each fix.</li>
 <li>When a commit check fails, it shows the last 30 lines of the
 output.</li>
+<li><code>docs</code>, <code>layout</code> and <code>ci</code> read
+commits: the default branch and the setup branch, or the one in
+<code>--ref</code>. So commit first.</li>
+<li><code>team</code>, <code>docs</code>, <code>layout</code> and
+<code>ci</code> need your login on the Git server. In the sandbox it can
+be unknown (exit 2): run the command outside the sandbox, or set
+<code>FORGE_GIT_USER</code> to your user name there.</li>
+<li>Python repos get the allow rules for <code>uv</code> and
+<code>ruff</code>. A repo of another language with a few Python helper
+files does not.</li>
 </ul>
+<h2 id="a-repo-that-is-not-yours-to-set-up">A repo that is not yours to
+set up</h2>
+<p>List it in <code>~/.config/claude/not-mine.txt</code> (Windows:
+<code>%USERPROFILE%\.config\claude\not-mine.txt</code>): one full path
+in each line, <code>~</code> is allowed, and <code>#</code> starts a
+comment. A run over a folder of repos then makes no branch and no commit
+there. It still warns about tracked secret files and still locks
+<code>.git/hooks</code> and <code>.git/config</code>. A run for that one
+repo ignores the list. When the list cannot be read, the run commits
+nothing in any repo.</p>
+<h2 id="folder-rules">Folder rules</h2>
+<p><code>claude/LAYOUT-RULES.md</code> has 5 rules for the folders of a
+project. The short form:</p>
+<pre><code>&lt;project&gt;/
+├── AGENTS.md            the entry file, at most 60 lines
+├── docs/                what is true now, the decisions, the backlog
+├── evals/               a folder with a repeated run
+│   ├── CONTEXT.md       its inputs, steps, outputs and check
+│   ├── cases.jsonl      input: the same for each run
+│   └── output/          what a run writes
+└── docs/map/            optional: what else changes with a part</code></pre>
+<p><code>/setup-repo</code> proposes a move only for a real fault, shows
+a table of the old and new paths, and waits for your yes. In a team repo
+it changes no shared file, unless you type
+<code>/setup-repo --shared</code> for that repo.</p>
+<p>The rules come from ICM, a method for workflows of AI agents. Its
+authors have no controlled test on code repos, so the map is optional
+(decision D47).</p>
+<h2 id="github-and-gitlab-forge.sh">GitHub and GitLab:
+<code>forge.sh</code></h2>
 <p><code>forge.sh</code> is one helper for GitHub and GitLab:
 <code>bash claude/forge.sh kind</code>, <code>auth-check</code>,
 <code>whoami</code> and <code>pr-create</code>. It reads the host from
@@ -1429,8 +1632,8 @@ before big changes</td>
 <tr>
 <td><code>scripts/ci-local.sh</code></td>
 <td>Runs the checks of the CI workflow on your computer, all at the same
-time, before you push. It reports every failure and keeps the log of a
-failed check.</td>
+time, before you push. It prints the output of each check that
+fails.</td>
 <td>macOS, Linux, Git Bash</td>
 </tr>
 <tr>
@@ -1458,7 +1661,7 @@ too. Exit 2 means that the check did not run.</td>
 <tbody>
 <tr>
 <td>Tests</td>
-<td><code>uv run --no-project --with pytest --with pytest-xdist pytest -q -n auto --dist worksteal tests</code></td>
+<td><code>uv run --no-project --with pytest --with pytest-xdist --with pre-commit pytest -q -n auto --dist worksteal tests</code></td>
 </tr>
 <tr>
 <td>Lint and format check</td>
@@ -1471,8 +1674,8 @@ too. Exit 2 means that the check did not run.</td>
 </tr>
 </tbody>
 </table>
-<p>If <code>scripts/ci-local.sh</code> says that the private-terms test
-was skipped, that run did not check for private terms. Run
+<p>If <code>scripts/ci-local.sh</code> says that there is no readable
+private terms file, that run did not check for private terms. Run
 <code>python3 scripts/check-private.py</code> outside the sandbox before
 a push: it also reads the older commits of your branch.</p>
 <p>Change a guard: write a test first, run the tests, raise
